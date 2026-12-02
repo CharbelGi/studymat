@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   CheckCircle2,
   Circle,
@@ -14,8 +15,15 @@ import {
   ClipboardList,
   Sparkles,
   BellRing,
+  RefreshCw,
 } from 'lucide-react';
+import { auth } from '../config/firebase';
 import { formatearEtiquetaDia } from '../services/climaZonaService';
+import {
+  listarActividades,
+  sincronizarActividadesPendientes,
+  eliminarActividad,
+} from '../services/actividadesService';
 
 const LOCAL_ACTIVIDADES_KEY = 'studymate_actividades_local';
 
@@ -35,6 +43,10 @@ function escribirActividadesLocales(lista) {
   } catch {
     // Ignorar si el navegador restringe localStorage
   }
+}
+
+function obtenerClaveActividad(item, idx = 0) {
+  return String(item?.keyUnica || item?.firestoreId || item?.id || `item-${idx}`);
 }
 
 function calcularDiasRestantes(fechaEntregaISO) {
@@ -134,15 +146,79 @@ function IconoClimaMini({ tipo }) {
   return <Cloud size={16} style={{ color: '#0369a1' }} />;
 }
 
-export function ListaActividades({ actividades = [], setActividades }) {
+export function ListaActividades({ actividades = [], setActividades, usuarioActual }) {
   const [filtro, setFiltro] = useState('todas');
+  const [usuarioSesion, setUsuarioSesion] = useState(() => usuarioActual || auth.currentUser || null);
+  const [sincronizando, setSincronizando] = useState(false);
+
+  useEffect(() => {
+    if (usuarioActual) {
+      setUsuarioSesion(usuarioActual);
+      return;
+    }
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setUsuarioSesion(user || null);
+    });
+    return () => unsub();
+  }, [usuarioActual]);
+
+  const cargarDesdeNubeYLocal = useCallback(
+    async (userOverride) => {
+      const user = userOverride ?? usuarioSesion ?? auth.currentUser ?? null;
+      setSincronizando(true);
+      try {
+        const lista = await listarActividades({ usuarioActual: user });
+        if (Array.isArray(lista)) {
+          setActividades?.(lista);
+          escribirActividadesLocales(lista);
+        }
+      } catch {
+        // Si falla la red, mantenemos lo que ya está en estado/localStorage
+      } finally {
+        setSincronizando(false);
+      }
+    },
+    [usuarioSesion, setActividades]
+  );
+
+  useEffect(() => {
+    if (!usuarioSesion?.uid) return;
+
+    let activo = true;
+    (async () => {
+      await sincronizarActividadesPendientes(usuarioSesion);
+      if (activo) {
+        await cargarDesdeNubeYLocal(usuarioSesion);
+      }
+    })();
+
+    const handleOnline = () => {
+      if (activo) {
+        cargarDesdeNubeYLocal(usuarioSesion);
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    return () => {
+      activo = false;
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [usuarioSesion, cargarDesdeNubeYLocal]);
 
   const listaUnica = useMemo(() => {
     const base = Array.isArray(actividades) ? actividades : [];
+    const filtradaPorUsuario = usuarioSesion?.uid
+      ? base.filter((item) => !item.usuarioUid || item.usuarioUid === usuarioSesion.uid)
+      : base.filter((item) => !item.usuarioUid);
+
     return Array.from(
-      new Map(base.filter(Boolean).map((item, idx) => [item.id || `item-${idx}`, item])).values()
+      new Map(
+        filtradaPorUsuario
+          .filter(Boolean)
+          .map((item, idx) => [obtenerClaveActividad(item, idx), item])
+      ).values()
     );
-  }, [actividades]);
+  }, [actividades, usuarioSesion]);
 
   const conteos = useMemo(() => {
     let tarea = 0;
@@ -177,36 +253,35 @@ export function ListaActividades({ actividades = [], setActividades }) {
 
   const sincronizarLista = (nuevaLista) => {
     setActividades?.(nuevaLista);
-    const localesActuales = leerActividadesLocales();
-    const idsEnNueva = new Set(nuevaLista.map((x) => x.id));
-    const localesFiltradas = localesActuales.filter((x) => idsEnNueva.has(x.id));
-
-    const mapaLocal = new Map(localesFiltradas.map((x) => [x.id, x]));
-    for (const item of nuevaLista) {
-      if (String(item.id || '').startsWith('local-')) {
-        mapaLocal.set(item.id, item);
-      }
-    }
-    escribirActividadesLocales(Array.from(mapaLocal.values()));
+    escribirActividadesLocales(nuevaLista);
   };
 
-  const handleToggleCompletada = (id) => {
-    const actualizada = listaUnica.map((item) =>
-      item.id === id ? { ...item, completada: !item.completada } : item
+  const handleToggleCompletada = (clave) => {
+    const actualizada = listaUnica.map((item, idx) =>
+      obtenerClaveActividad(item, idx) === clave
+        ? { ...item, completada: !item.completada }
+        : item
     );
     sincronizarLista(actualizada);
   };
 
-  const handleCambiarDiasAviso = (id, nuevosDias) => {
-    const actualizada = listaUnica.map((item) =>
-      item.id === id ? { ...item, diasAviso: Number(nuevosDias) } : item
+  const handleCambiarDiasAviso = (clave, nuevosDias) => {
+    const actualizada = listaUnica.map((item, idx) =>
+      obtenerClaveActividad(item, idx) === clave
+        ? { ...item, diasAviso: Number(nuevosDias) }
+        : item
     );
     sincronizarLista(actualizada);
   };
 
-  const handleEliminar = (id) => {
-    const filtrada = listaUnica.filter((item) => item.id !== id);
+  const handleEliminar = async (clave) => {
+    const objetivo = listaUnica.find((item, idx) => obtenerClaveActividad(item, idx) === clave);
+    const filtrada = listaUnica.filter((item, idx) => obtenerClaveActividad(item, idx) !== clave);
     sincronizarLista(filtrada);
+
+    if (objetivo) {
+      await eliminarActividad(objetivo);
+    }
   };
 
   return (
@@ -244,7 +319,6 @@ export function ListaActividades({ actividades = [], setActividades }) {
       `}</style>
 
       <div className="lista-card-shell p-3 p-sm-4">
-        {/* Cabecera limpia y alineada */}
         <div className="d-flex flex-column flex-xl-row align-items-start align-items-xl-center justify-content-between gap-3 pb-3 mb-4 border-bottom">
           <div className="d-flex align-items-center gap-3">
             <div
@@ -269,6 +343,22 @@ export function ListaActividades({ actividades = [], setActividades }) {
                   Mis actividades
                 </h5>
 
+                {usuarioSesion?.email && (
+                  <span
+                    className="badge rounded-pill px-2.5 py-1 fw-medium text-truncate"
+                    style={{
+                      backgroundColor: '#eef2ff',
+                      color: '#4338ca',
+                      border: '1px solid #c7d2fe',
+                      fontSize: '0.72rem',
+                      maxWidth: '210px',
+                    }}
+                    title={usuarioSesion.email}
+                  >
+                    {usuarioSesion.email}
+                  </span>
+                )}
+
                 {conteos.avisosActivos > 0 && (
                   <span
                     className="badge rounded-pill px-2.5 py-1 fw-semibold d-inline-flex align-items-center gap-1"
@@ -288,18 +378,32 @@ export function ListaActividades({ actividades = [], setActividades }) {
                 )}
               </div>
 
-              <span
-                className="text-nowrap d-inline-block"
-                style={{ color: '#64748b', fontSize: '0.82rem' }}
-              >
-                {conteos.todas === 1
-                  ? '1 actividad registrada'
-                  : `${conteos.todas} actividades registradas`}
-              </span>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <span
+                  className="text-nowrap d-inline-block"
+                  style={{ color: '#64748b', fontSize: '0.82rem' }}
+                >
+                  {conteos.todas === 1
+                    ? '1 actividad registrada'
+                    : `${conteos.todas} actividades registradas`}
+                </span>
+
+                {usuarioSesion?.uid && (
+                  <button
+                    type="button"
+                    onClick={() => cargarDesdeNubeYLocal(usuarioSesion)}
+                    disabled={sincronizando}
+                    className="btn btn-link p-0 text-decoration-none d-inline-flex align-items-center gap-1 fw-semibold"
+                    style={{ fontSize: '0.78rem', color: '#4f46e5' }}
+                  >
+                    <RefreshCw size={12} className={sincronizando ? 'spin' : ''} />
+                    <span>{sincronizando ? 'Sincronizando...' : 'Actualizar nube'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Barra de filtros integrada */}
           <div className="lista-filtros-wrap d-flex flex-wrap align-items-center gap-1 w-100 w-xl-auto">
             {[
               { id: 'todas', label: 'Todas', count: conteos.todas },
@@ -338,7 +442,6 @@ export function ListaActividades({ actividades = [], setActividades }) {
           </div>
         </div>
 
-        {/* Estado vacío */}
         {visibles.length === 0 ? (
           <div
             className="rounded-4 p-4 p-sm-5 text-center"
@@ -370,7 +473,8 @@ export function ListaActividades({ actividades = [], setActividades }) {
           </div>
         ) : (
           <div className="row g-3">
-            {visibles.map((item) => {
+            {visibles.map((item, idx) => {
+              const clave = obtenerClaveActividad(item, idx);
               const cat = item.categoria || item.tipo || 'tarea';
               const estilo = estiloCategoria(cat);
               const completada = Boolean(item.completada);
@@ -383,12 +487,11 @@ export function ListaActividades({ actividades = [], setActividades }) {
                 : 1;
 
               return (
-                <div key={item.id} className="col-12 col-md-6">
+                <div key={clave} className="col-12 col-md-6">
                   <div
                     className="actividad-item-card h-100 d-flex flex-column justify-content-between"
                     style={{ opacity: completada ? 0.72 : 1 }}
                   >
-                    {/* Cabecera de tarjeta */}
                     <div
                       className="px-3 py-2 d-flex align-items-center justify-content-between gap-2"
                       style={{
@@ -443,7 +546,7 @@ export function ListaActividades({ actividades = [], setActividades }) {
                       <div className="d-flex align-items-center gap-1 flex-shrink-0">
                         <button
                           type="button"
-                          onClick={() => handleToggleCompletada(item.id)}
+                          onClick={() => handleToggleCompletada(clave)}
                           title={completada ? 'Marcar pendiente' : 'Marcar completada'}
                           className="btn btn-sm rounded-circle border-0 d-inline-flex align-items-center justify-content-center p-0"
                           style={{
@@ -458,7 +561,7 @@ export function ListaActividades({ actividades = [], setActividades }) {
 
                         <button
                           type="button"
-                          onClick={() => handleEliminar(item.id)}
+                          onClick={() => handleEliminar(clave)}
                           title="Eliminar actividad"
                           className="btn btn-sm rounded-circle border-0 d-inline-flex align-items-center justify-content-center p-0"
                           style={{
@@ -473,7 +576,6 @@ export function ListaActividades({ actividades = [], setActividades }) {
                       </div>
                     </div>
 
-                    {/* Contenido principal */}
                     <div className="p-3 d-flex flex-column justify-content-between flex-grow-1 gap-3">
                       <div>
                         <h6
@@ -531,7 +633,7 @@ export function ListaActividades({ actividades = [], setActividades }) {
                               <select
                                 aria-label="Días de aviso antes de la entrega"
                                 value={diasAvisoActual}
-                                onChange={(e) => handleCambiarDiasAviso(item.id, e.target.value)}
+                                onChange={(e) => handleCambiarDiasAviso(clave, e.target.value)}
                                 className="border-0 bg-transparent fw-semibold p-0"
                                 style={{ color: '#334155', fontSize: '0.76rem', cursor: 'pointer' }}
                               >

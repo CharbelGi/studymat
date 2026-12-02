@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, lazy, Suspense, useMemo } from 'react';
 import { Routes, Route, Link } from 'react-router-dom';
-import { collection, getDocs } from 'firebase/firestore';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -9,12 +8,16 @@ import {
   signOut,
 } from 'firebase/auth';
 import { CloudSun, ArrowRight, Home, MapPin } from 'lucide-react';
-import { auth, db } from './config/firebase';
+import { auth } from './config/firebase';
 import { Header } from './components/shell/Header';
 import BarraNavegacionInferior from './components/BarraNavegacionInferior';
 import { DashboardHeader, DashboardHeaderSkeleton } from './views/DashboardHeader';
 import { NuevaActividadForm } from './views/NuevaActividadForm';
 import { ListaActividades, leerActividadesLocales } from './views/ListaActividades';
+import {
+  listarActividades,
+  sincronizarActividadesPendientes,
+} from './services/actividadesService';
 import NotificationFloating from './components/NotificationFloating';
 import NotFound from './views/NotFound';
 import { Cargando } from './components/Estados';
@@ -70,7 +73,7 @@ function obtenerAvisosProximos(lista = []) {
       }
 
       return {
-        id: item.id,
+        id: item.keyUnica || item.firestoreId || item.id,
         titulo: item.titulo || item.nombre || 'Actividad',
         materia: item.materia || 'General',
         categoria: item.categoria || item.tipo || 'tarea',
@@ -83,24 +86,10 @@ function obtenerAvisosProximos(lista = []) {
     .sort((a, b) => a.diasRestantes - b.diasRestantes);
 }
 
-function combinarActividades(nube = [], locales = []) {
-  const mapa = new Map();
-
-  for (const item of locales) {
-    if (item?.id) mapa.set(item.id, item);
-  }
-  for (const item of nube) {
-    if (item?.id && !mapa.has(item.id)) {
-      mapa.set(item.id, item);
-    }
-  }
-
-  return Array.from(mapa.values());
-}
-
 export default function App() {
+  const [usuario, setUsuario] = useState(() => auth.currentUser);
   const [estado, setEstado] = useState(() => {
-    const localesIniciales = leerActividadesLocales();
+    const localesIniciales = leerActividadesLocales().filter((a) => !a.usuarioUid);
     const urgentesIniciales = localesIniciales.filter(
       (a) => !a.completada && (a.urgente || a.tipo === 'examen' || a.tipo === 'tarea')
     ).length;
@@ -114,16 +103,53 @@ export default function App() {
     };
   });
 
-  const [usuario, setUsuario] = useState(() => auth.currentUser);
   const [cargandoAuth, setCargandoAuth] = useState(false);
   const [aviso, setAviso] = useState(null);
 
+  const actualizarEstadoLista = useCallback((nuevaLista) => {
+    const listaSegura = Array.isArray(nuevaLista) ? nuevaLista : [];
+    const urgentes = listaSegura.filter(
+      (a) => !a.completada && (a.urgente || a.tipo === 'examen' || a.tipo === 'tarea')
+    ).length;
+
+    setEstado({
+      fase: 'listo',
+      datos: {
+        urgentCount: urgentes,
+        listaActividades: listaSegura,
+      },
+    });
+  }, []);
+
+  const cargarActividadesDeUsuario = useCallback(
+    async (userOverride) => {
+      const user = userOverride !== undefined ? userOverride : usuario || auth.currentUser || null;
+      try {
+        if (user?.uid) {
+          await sincronizarActividadesPendientes(user);
+        }
+        const lista = await listarActividades({ usuarioActual: user });
+        actualizarEstadoLista(Array.isArray(lista) ? lista : DATOS_VACIOS.listaActividades);
+      } catch (error) {
+        console.error('Error al cargar actividades:', error);
+        const locales = leerActividadesLocales();
+        const filtradas = user?.uid
+          ? locales.filter((a) => a.usuarioUid === user.uid)
+          : locales.filter((a) => !a.usuarioUid);
+        actualizarEstadoLista(filtradas);
+      }
+    },
+    [usuario, actualizarEstadoLista]
+  );
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setUsuario(user || null);
+      const usuarioLimpio = user || null;
+      setUsuario(usuarioLimpio);
+      cargarActividadesDeUsuario(usuarioLimpio);
     });
     return () => unsubscribe();
-  }, []);
+  }, [cargarActividadesDeUsuario]);
 
   useEffect(() => {
     if (!aviso) return;
@@ -141,6 +167,7 @@ export default function App() {
     try {
       const cred = await signInWithPopup(auth, provider);
       setUsuario(cred.user);
+      await cargarActividadesDeUsuario(cred.user);
     } catch (error) {
       if (error?.code === 'auth/popup-closed-by-user') {
         return;
@@ -167,63 +194,24 @@ export default function App() {
     } finally {
       setCargandoAuth(false);
     }
-  }, []);
+  }, [cargarActividadesDeUsuario]);
 
   const handleLogout = useCallback(async () => {
     setCargandoAuth(true);
     try {
       await signOut(auth);
       setUsuario(null);
+      await cargarActividadesDeUsuario(null);
     } catch (error) {
       console.error('Error al cerrar sesión:', error);
     } finally {
       setCargandoAuth(false);
     }
-  }, []);
-
-  const actualizarEstadoLista = useCallback((nuevaLista) => {
-    const listaSegura = Array.isArray(nuevaLista) ? nuevaLista : [];
-    const urgentes = listaSegura.filter(
-      (a) => !a.completada && (a.urgente || a.tipo === 'examen' || a.tipo === 'tarea')
-    ).length;
-
-    setEstado({
-      fase: 'listo',
-      datos: {
-        urgentCount: urgentes,
-        listaActividades: listaSegura,
-      },
-    });
-  }, []);
+  }, [cargarActividadesDeUsuario]);
 
   const handleGuardadoActividad = useCallback(() => {
-    const actualizadas = leerActividadesLocales();
-    actualizarEstadoLista(actualizadas);
-  }, [actualizarEstadoLista]);
-
-  useEffect(() => {
-    let activo = true;
-    const locales = leerActividadesLocales();
-
-    getDocs(collection(db, 'actividades'))
-      .then((querySnapshot) => {
-        if (!activo) return;
-        const actividadesNube = querySnapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-        actualizarEstadoLista(combinarActividades(actividadesNube, locales));
-      })
-      .catch((error) => {
-        if (!activo) return;
-        console.error('Error al conectar con Firestore:', error);
-        actualizarEstadoLista(locales.length > 0 ? locales : DATOS_VACIOS.listaActividades);
-      });
-
-    return () => {
-      activo = false;
-    };
-  }, [actualizarEstadoLista]);
+    cargarActividadesDeUsuario(usuario || auth.currentUser || null);
+  }, [cargarActividadesDeUsuario, usuario]);
 
   const nombreUsuario = usuario?.displayName || usuario?.email || 'Invitado';
   const avisosProximos = useMemo(
@@ -296,6 +284,7 @@ export default function App() {
       <ListaActividades
         actividades={estado.datos.listaActividades}
         setActividades={actualizarEstadoLista}
+        usuarioActual={usuario}
       />
     </main>
   );
