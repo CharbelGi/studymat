@@ -21,7 +21,11 @@ import { useListaRecursos } from '../hooks/useRecursos';
 import TarjetaRecurso from '../components/TarjetaRecurso';
 import SelectorLugarClima from '../components/SelectorLugarClima';
 import { Cargando, ErrorCarga, Vacio } from '../components/Estados';
-import { crearReporteClima, listarReportesClima } from '../services/reportesClimaService';
+import {
+  crearReporteClima,
+  listarReportesClima,
+  suscribirReportesClimaFirebase,
+} from '../services/reportesClimaService';
 import { sincronizarFotosYComentariosConFirebase } from '../services/fotosComentariosIndexedDB';
 import {
   obtenerLugarGuardado,
@@ -38,6 +42,55 @@ const FONT_VISTA = {
   MozOsxFontSmoothing: 'grayscale',
 };
 
+function obtenerClaveReporte(item, idx = 0) {
+  return String(item?.keyUnica || item?.firestoreId || item?.id || `rep-${idx}`);
+}
+
+function obtenerTimestampReporte(item) {
+  if (typeof item?.fechaMs === 'number' && !Number.isNaN(item.fechaMs)) {
+    return item.fechaMs;
+  }
+  if (item?.creadoEn?.toMillis) {
+    return item.creadoEn.toMillis();
+  }
+  if (item?.creadoEn) {
+    const parsed = Date.parse(item.creadoEn);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function combinarReportesNubeYLocales(nubeLista = [], localesLista = []) {
+  const mapa = new Map();
+
+  for (const item of Array.isArray(nubeLista) ? nubeLista : []) {
+    const clave = obtenerClaveReporte(item);
+    mapa.set(clave, {
+      ...item,
+      sincronizado: true,
+    });
+  }
+
+  for (const localItem of Array.isArray(localesLista) ? localesLista : []) {
+    const clave = obtenerClaveReporte(localItem);
+    const existente = mapa.get(clave);
+
+    if (!existente) {
+      mapa.set(clave, localItem);
+    } else {
+      mapa.set(clave, {
+        ...existente,
+        previewLocalUrl: existente.previewLocalUrl || localItem.previewLocalUrl || null,
+        idLocal: localItem.id ?? existente.idLocal,
+      });
+    }
+  }
+
+  return Array.from(mapa.values()).sort(
+    (a, b) => obtenerTimestampReporte(b) - obtenerTimestampReporte(a)
+  );
+}
+
 export default function ListaRecursos({ onAviso }) {
   const { cargando, datos, origen, error, reintentar } = useListaRecursos();
 
@@ -51,7 +104,8 @@ export default function ListaRecursos({ onAviso }) {
   const [archivoFoto, setArchivoFoto] = useState(null);
   const [enviando, setEnviando] = useState(false);
   const [mensajeEstado, setMensajeEstado] = useState(null);
-  const [reportes, setReportes] = useState([]);
+  const [reportesNube, setReportesNube] = useState([]);
+  const [reportesLocales, setReportesLocales] = useState([]);
   const [usuarioActual, setUsuarioActual] = useState(() => auth.currentUser);
   const [sinInternetActual, setSinInternetActual] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -133,9 +187,13 @@ export default function ListaRecursos({ onAviso }) {
     cargarLugar(lugarBusqueda.trim());
   };
 
-  const cargarReportes = useCallback(async () => {
-    const lista = await listarReportesClima();
-    setReportes(Array.isArray(lista) ? lista : []);
+  const cargarReportesLocales = useCallback(async () => {
+    try {
+      const lista = await listarReportesClima();
+      setReportesLocales(Array.isArray(lista) ? lista : []);
+    } catch {
+      // Mantener estado actual si falla lectura local
+    }
   }, []);
 
   useEffect(() => {
@@ -161,13 +219,14 @@ export default function ListaRecursos({ onAviso }) {
     return () => unsubscribe();
   }, []);
 
+  // Carga inicial de reportes locales/pendientes
   useEffect(() => {
     let activo = true;
 
     const inicializarReportes = async () => {
       const lista = await listarReportesClima();
       if (activo) {
-        setReportes(Array.isArray(lista) ? lista : []);
+        setReportesLocales(Array.isArray(lista) ? lista : []);
       }
     };
 
@@ -176,6 +235,20 @@ export default function ListaRecursos({ onAviso }) {
     return () => {
       activo = false;
     };
+  }, []);
+
+  // Escucha en tiempo real de todos los reportes/comentarios sin recargar
+  useEffect(() => {
+    const unsubscribe = suscribirReportesClimaFirebase(
+      (docsNube) => {
+        setReportesNube(docsNube);
+      },
+      (err) => {
+        console.error('No se pudieron escuchar los reportes en tiempo real:', err);
+      }
+    );
+
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -197,7 +270,7 @@ export default function ListaRecursos({ onAviso }) {
       }
 
       if (activo) {
-        await cargarReportes();
+        await cargarReportesLocales();
       }
     };
 
@@ -211,7 +284,12 @@ export default function ListaRecursos({ onAviso }) {
       activo = false;
       window.removeEventListener('online', intentarSincronizar);
     };
-  }, [cargarReportes, usuarioActual, notificar]);
+  }, [cargarReportesLocales, usuarioActual, notificar]);
+
+  const reportes = useMemo(
+    () => combinarReportesNubeYLocales(reportesNube, reportesLocales),
+    [reportesNube, reportesLocales]
+  );
 
   const listaActiva =
     Array.isArray(datosLugar) && datosLugar.length > 0 ? datosLugar : datos;
@@ -226,10 +304,35 @@ export default function ListaRecursos({ onAviso }) {
     listaActiva.find((item) => JSON.stringify(item).includes(hoyISO)) || listaActiva[0];
   const otrosDias = listaActiva.filter((item) => item.id !== climaHoy.id);
 
-  const handleRecargarPagina = () => {
-    if (typeof window !== 'undefined') {
-      window.location.reload();
+  const handleAccionCache = async () => {
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setSinInternetActual(!online);
+
+    if (!online) {
+      notificar({
+        tipo: 'warning',
+        titulo: 'Sin conexión a internet',
+        texto:
+          'Sigues viendo los últimos datos guardados. Conéctate a internet para actualizar.',
+      });
+      return;
     }
+
+    if (typeof reintentar === 'function') {
+      await reintentar();
+    }
+    await cargarLugar(lugarSeleccionado);
+
+    if (auth.currentUser || usuarioActual) {
+      await sincronizarFotosYComentariosConFirebase();
+    }
+    await cargarReportesLocales();
+
+    notificar({
+      tipo: 'exito',
+      titulo: 'Datos actualizados',
+      texto: `Se consultó el pronóstico de ${lugarSeleccionado} y los reportes.`,
+    });
   };
 
   const handleSubmit = async (e) => {
@@ -296,7 +399,7 @@ export default function ListaRecursos({ onAviso }) {
         });
       }
 
-      await cargarReportes();
+      await cargarReportesLocales();
     } catch (err) {
       notificar({
         tipo: 'error',
@@ -453,7 +556,10 @@ export default function ListaRecursos({ onAviso }) {
           style={{ backgroundColor: '#fef3c7', borderLeft: '4px solid #d97706' }}
         >
           <div className="card-body px-4 py-3 d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-3">
-            <div className="d-flex align-items-center gap-2.5" style={{ color: '#92400e', fontSize: '0.9rem' }}>
+            <div
+              className="d-flex align-items-center gap-2.5"
+              style={{ color: '#92400e', fontSize: '0.9rem' }}
+            >
               <Database size={17} className="flex-shrink-0" />
               <span>
                 <strong>Datos guardados:</strong> los últimos que se consultaron.
@@ -462,12 +568,12 @@ export default function ListaRecursos({ onAviso }) {
 
             <button
               type="button"
-              onClick={handleRecargarPagina}
+              onClick={handleAccionCache}
               className="btn btn-sm rounded-3 px-3 py-1.5 fw-semibold d-inline-flex align-items-center gap-2 flex-shrink-0"
               style={{ backgroundColor: '#92400e', color: '#fff', fontSize: '0.84rem' }}
             >
               <RefreshCw size={14} className="flex-shrink-0" />
-              <span>Recargar página</span>
+              <span>{sinInternetActual ? 'Reintentar conexión' : 'Actualizar datos'}</span>
             </button>
           </div>
         </div>
@@ -736,7 +842,7 @@ export default function ListaRecursos({ onAviso }) {
         </div>
       )}
 
-      {/* Historial */}
+      {/* Historial en tiempo real */}
       <div className="card border-0 shadow-sm rounded-4 p-4 bg-white">
         <div className="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
           <div className="d-flex align-items-center gap-2.5">
@@ -747,7 +853,7 @@ export default function ListaRecursos({ onAviso }) {
               <MessageSquare size={17} className="flex-shrink-0" />
             </div>
             <h6 className="fw-bold mb-0 text-dark" style={{ fontSize: '1rem' }}>
-              Comentarios y fotos fercho2322
+              Comentarios y fotos de la comunidad
             </h6>
           </div>
 
@@ -769,16 +875,20 @@ export default function ListaRecursos({ onAviso }) {
         ) : (
           <div className="d-flex flex-column gap-3">
             {reportes.map((rep, idx) => {
-              const srcImg = rep.previewLocalUrl;
+              const srcImg = rep.fotoUrl || rep.previewLocalUrl;
               const estaSincronizado = Boolean(rep.sincronizado);
               const estaLeido = Boolean(rep.leido);
+              const esMio = Boolean(
+                (usuarioActual?.uid && rep.usuarioUid === usuarioActual.uid) ||
+                  (usuarioActual?.email && rep.usuarioEmail === usuarioActual.email)
+              );
               const esInvitadoSinSesion =
                 !estaSincronizado &&
                 (!haySesionGoogle || !rep.usuarioEmail || rep.usuarioEmail === 'Invitado');
 
               return (
                 <div
-                  key={rep.keyUnica || rep.id || idx}
+                  key={obtenerClaveReporte(rep, idx)}
                   className="rounded-4 p-3 p-sm-3.5 d-flex justify-content-between align-items-start align-items-sm-center gap-3"
                   style={{
                     backgroundColor: estaSincronizado ? '#f8fafc' : '#fffbeb',
@@ -806,6 +916,19 @@ export default function ListaRecursos({ onAviso }) {
                       <span className="text-muted fw-medium text-truncate" style={{ fontSize: '0.84rem' }}>
                         {rep.usuarioEmail || 'Invitado'}
                       </span>
+
+                      {esMio && (
+                        <span
+                          className="badge rounded-pill px-2.5 py-1 fw-semibold"
+                          style={{
+                            backgroundColor: '#e0e7ff',
+                            color: '#4338ca',
+                            fontSize: '0.72rem',
+                          }}
+                        >
+                          Tú
+                        </span>
+                      )}
                     </div>
 
                     <p className="mb-2 text-dark" style={{ fontSize: '0.94rem', wordBreak: 'break-word' }}>
@@ -844,31 +967,19 @@ export default function ListaRecursos({ onAviso }) {
                           <span>Confirmado</span>
                         </span>
                       ) : (
-                        <span
-                          className="d-inline-flex align-items-center gap-1.5 fw-bold"
-                          style={{ color: '#d97706', fontSize: '0.85rem' }}
-                          title="Enviado a Firestore"
-                        >
-                          <span style={{ fontSize: '1.02rem', letterSpacing: '-1px' }}>✓✓</span>
-                          <span>Enviado</span>
+                        <span className="text-muted" style={{ fontSize: '0.82rem' }}>
+                          Enviado
                         </span>
                       )}
                     </div>
                   </div>
 
                   {srcImg && (
-                    <a
-                      href={srcImg}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="d-block flex-shrink-0"
-                    >
-                      <img
-                        src={srcImg}
-                        alt="Foto del clima"
-                        className="sm-foto-comentario rounded-3 border"
-                      />
-                    </a>
+                    <img
+                      src={srcImg}
+                      alt="Foto del reporte"
+                      className="sm-foto-comentario rounded-3 border flex-shrink-0"
+                    />
                   )}
                 </div>
               );
