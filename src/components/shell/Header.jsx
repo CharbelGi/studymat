@@ -1,17 +1,13 @@
 import { useState, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
-  Menu,
-  X,
-  BookOpen,
-  CloudSun,
-  MapPin,
-  Home,
+  GraduationCap,
   LogOut,
   LogIn,
   Download,
   Wifi,
   WifiOff,
+  Sun,
 } from 'lucide-react';
 
 const FONT_BASE = {
@@ -27,13 +23,12 @@ export function Header({
   isAuthenticated = false,
   userName = 'Invitado',
   userRole = 'Estudiante',
+  cargandoAuth = false,
 }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const location = useLocation();
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -82,17 +77,9 @@ export function Header({
     }
   };
 
-  const navItems = [
-    { path: '/', label: 'Clima (Principal)', icon: CloudSun },
-    { path: '/ciudades', label: 'Ciudades y Favoritas', icon: MapPin },
-    { path: '/panel', label: 'Panel de Actividades', icon: Home },
-  ];
-
-  const toggleSidebar = () => setSidebarOpen((prev) => !prev);
   const userInitial = userName ? userName.charAt(0).toUpperCase() : 'I';
 
   const handleAuthAction = async () => {
-    toggleSidebar();
     if (isAuthenticated) {
       if (onLogout) await onLogout();
     } else if (onLoginGoogle) {
@@ -102,219 +89,183 @@ export function Header({
 
   return (
     <>
+      <style>{`
+        .sm-weather-header {
+          background:
+            radial-gradient(circle at 82% 0%, rgba(125, 211, 252, 0.24), transparent 45%),
+            linear-gradient(180deg, #ffffff 0%, #f4f8ff 100%);
+          border-bottom: 1px solid #dbeafe;
+          box-shadow: 0 6px 22px -12px rgba(2, 132, 199, 0.22);
+        }
+        .sm-sky-strip {
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 3px;
+          background: linear-gradient(90deg, #0284c7 0%, #38bdf8 48%, #4f46e5 100%);
+        }
+        .sm-install-pill {
+          height: 34px;
+          background-color: #eff6ff;
+          color: #1d4ed8;
+          border: 1px solid #bfdbfe;
+          transition: all 0.15s ease;
+        }
+        .sm-install-pill:hover {
+          background-color: #dbeafe;
+          border-color: #93c5fd;
+          color: #1e40af;
+        }
+      `}</style>
+
       <header
-        className="w-100 bg-white border-bottom sticky-top d-flex align-items-center justify-content-between px-3 px-md-4"
+        className="sm-weather-header fixed-top w-100 d-flex align-items-center justify-content-between gap-2 px-2 px-sm-3 px-md-4"
         style={{ height: '64px', zIndex: 1030, ...FONT_BASE }}
       >
-        <div className="d-flex align-items-center gap-3">
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            className="btn btn-light border-0 p-2 rounded-3 d-flex align-items-center justify-content-center"
-            aria-label="Abrir menú"
-          >
-            <Menu size={22} className="text-dark" />
-          </button>
+        <div className="sm-sky-strip" />
 
-          <Link to="/" className="d-flex align-items-center gap-2 text-decoration-none">
+        <div className="d-flex align-items-center gap-2 gap-sm-3 flex-shrink-0">
+          <Link
+            to="/"
+            className="d-flex align-items-center text-decoration-none"
+            style={{ columnGap: '10px' }}
+          >
             <div
-              className="rounded-3 d-flex align-items-center justify-content-center shadow-sm"
-              style={{ width: '34px', height: '34px', backgroundColor: '#4f46e5', color: '#fff' }}
+              className="rounded-3 d-flex align-items-center justify-content-center shadow-sm flex-shrink-0"
+              style={{
+                width: '34px',
+                height: '34px',
+                background: 'linear-gradient(135deg, #2563eb 0%, #4338ca 100%)',
+                color: '#ffffff',
+              }}
             >
-              <BookOpen size={18} />
+              <GraduationCap size={18} />
             </div>
-            <span
-              className="fw-bold text-dark"
-              style={{ fontSize: '1.15rem', letterSpacing: '-0.01em' }}
-            >
-              StudyMate
-            </span>
+
+            <div style={{ lineHeight: 1.18 }}>
+              <span
+                className="fw-bold d-block text-nowrap"
+                style={{ fontSize: '1.05rem', letterSpacing: '-0.02em', color: '#0f172a' }}
+              >
+                StudyMate
+              </span>
+              <span
+                className="d-none d-md-inline-flex align-items-center gap-1 fw-semibold text-nowrap"
+                style={{ fontSize: '0.68rem', color: '#0284c7' }}
+              >
+                Tareas y Estudio
+              </span>
+            </div>
           </Link>
         </div>
 
-        <div className="d-flex align-items-center gap-2 gap-md-3">
+        <div className="d-flex align-items-center gap-1.5 gap-sm-2 flex-shrink-0">
+          <div
+            className="d-inline-flex align-items-center justify-content-center gap-1 px-2 px-sm-2.5 rounded-pill fw-semibold flex-shrink-0 text-nowrap"
+            style={{
+              height: '32px',
+              fontSize: '0.75rem',
+              lineHeight: 1.2,
+              backgroundColor: isOnline ? '#dcfce7' : '#fee2e2',
+              color: isOnline ? '#15803d' : '#b91c1c',
+              border: `1px solid ${isOnline ? '#86efac' : '#fca5a5'}`,
+            }}
+            title={isOnline ? 'Conectado a internet' : 'Sin conexión a internet'}
+          >
+            {isOnline ? (
+              <Wifi size={13} className="flex-shrink-0" />
+            ) : (
+              <WifiOff size={13} className="flex-shrink-0" />
+            )}
+            <span>{isOnline ? 'En línea' : 'Sin conexión'}</span>
+          </div>
+
           <button
             type="button"
             onClick={handleInstallClick}
-            className="btn btn-light btn-sm rounded-3 px-2 px-md-3 py-2 fw-semibold d-flex align-items-center gap-2 border-0"
-            style={{ fontSize: '0.88rem' }}
+            className="sm-install-pill btn btn-sm rounded-3 px-2 px-sm-3 d-inline-flex align-items-center justify-content-center gap-1.5 fw-semibold flex-shrink-0 text-nowrap"
+            style={{ fontSize: '0.78rem' }}
             title="Instalar aplicación"
           >
-            <Download size={16} />
-            <span className="d-none d-sm-inline">Instalar</span>
+            <Download size={14} className="flex-shrink-0" />
+            <span className="d-none d-md-inline">Instalar</span>
           </button>
 
           <div
-            className={`d-flex align-items-center gap-2 px-2 px-md-3 py-2 rounded-pill fw-semibold ${
-              isOnline ? 'bg-success text-white' : 'bg-danger text-white'
-            }`}
-            style={{ fontSize: '0.85rem', lineHeight: 1 }}
-            title={isOnline ? 'Conectado a internet' : 'Sin conexión a internet'}
+            className="d-flex align-items-center gap-1.5 gap-sm-2 ps-1.5 ps-sm-2 flex-shrink-0"
+            style={{ height: '34px', borderLeft: '1px solid #dbeafe' }}
           >
-            {isOnline ? <Wifi size={15} /> : <WifiOff size={15} />}
-            <span className="d-none d-sm-inline">{isOnline ? 'En línea' : 'Sin conexión'}</span>
-          </div>
-
-          <div className="d-flex align-items-center gap-2 ps-2 border-start">
             <div
-              className="rounded-3 d-flex align-items-center justify-content-center fw-bold"
+              className="rounded-3 d-flex align-items-center justify-content-center fw-bold flex-shrink-0"
               style={{
-                width: '36px',
-                height: '36px',
-                backgroundColor: '#e0e7ff',
-                color: '#4338ca',
-                fontSize: '0.95rem',
+                width: '32px',
+                height: '32px',
+                background: 'linear-gradient(135deg, #e0f2fe 0%, #e0e7ff 100%)',
+                color: '#0369a1',
+                border: '1px solid #bae6fd',
+                fontSize: '0.82rem',
               }}
             >
               {userInitial}
             </div>
-            <div className="d-none d-lg-block" style={{ lineHeight: 1.25 }}>
-              <div className="fw-semibold text-dark" style={{ fontSize: '0.9rem' }}>
+
+            <div className="d-none d-lg-block" style={{ lineHeight: 1.2, maxWidth: '140px' }}>
+              <div
+                className="fw-semibold text-truncate"
+                style={{ fontSize: '0.82rem', color: '#0f172a' }}
+                title={userName}
+              >
                 {userName}
               </div>
-              <div className="text-muted" style={{ fontSize: '0.8rem' }}>
-                {isAuthenticated ? 'Sesión activa' : 'Cuenta Google'}
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {sidebarOpen && (
-        <div
-          onClick={toggleSidebar}
-          className="position-fixed top-0 start-0 w-100 h-100 bg-dark bg-opacity-50"
-          style={{ zIndex: 1040, backdropFilter: 'blur(2px)' }}
-        />
-      )}
-
-      <aside
-        className="position-fixed top-0 start-0 h-100 bg-white shadow-lg"
-        style={{
-          width: '300px',
-          maxWidth: '88vw',
-          zIndex: 1050,
-          transform: sidebarOpen ? 'translateX(0)' : 'translateX(-100%)',
-          transition: 'transform 0.25s ease-in-out',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-          padding: '20px',
-          ...FONT_BASE,
-        }}
-      >
-        <div>
-          <div className="d-flex align-items-center justify-content-between pb-3 mb-4 border-bottom">
-            <div className="d-flex align-items-center gap-2">
               <div
-                className="rounded-3 d-flex align-items-center justify-content-center"
-                style={{ width: '36px', height: '36px', backgroundColor: '#4f46e5', color: '#fff' }}
+                className="d-flex align-items-center gap-1 text-truncate"
+                style={{ fontSize: '0.7rem', color: '#64748b' }}
               >
-                <BookOpen size={18} />
+                <Sun size={10} className="flex-shrink-0" style={{ color: '#f59e0b' }} />
+                <span className="text-truncate">
+                  {isAuthenticated ? userRole : 'Invitado'}
+                </span>
               </div>
-              <span className="fw-bold text-dark" style={{ fontSize: '1.2rem' }}>
-                StudyMate
-              </span>
             </div>
 
             <button
               type="button"
-              onClick={toggleSidebar}
-              className="btn btn-light btn-sm rounded-circle p-2 border-0 d-flex align-items-center justify-content-center"
-              style={{ width: '36px', height: '36px' }}
-              aria-label="Cerrar menú"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          <nav
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-            }}
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = location.pathname === item.path;
-
-              return (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onClick={toggleSidebar}
-                  className="text-decoration-none rounded-3"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '12px',
-                    padding: '12px 16px',
-                    fontSize: '0.98rem',
-                    fontWeight: 600,
-                    lineHeight: 1.35,
-                    backgroundColor: isActive ? '#18181b' : '#f1f5f9',
-                    color: isActive ? '#ffffff' : '#1e293b',
-                  }}
-                >
-                  <Icon size={20} style={{ flexShrink: 0 }} />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="pt-3 border-top">
-          <div className="d-flex align-items-center gap-3 mb-3">
-            <div
-              className="rounded-3 d-flex align-items-center justify-content-center fw-bold flex-shrink-0"
+              disabled={cargandoAuth}
+              onClick={handleAuthAction}
+              className={`btn btn-sm rounded-3 px-2 px-sm-2.5 py-1.5 fw-semibold d-inline-flex align-items-center gap-1 text-nowrap ${
+                isAuthenticated ? 'btn-outline-danger' : 'btn-primary text-white'
+              }`}
               style={{
-                width: '42px',
-                height: '42px',
-                backgroundColor: '#e0e7ff',
-                color: '#4338ca',
-                fontSize: '1rem',
+                fontSize: '0.76rem',
+                ...(!isAuthenticated
+                  ? {
+                      background: 'linear-gradient(135deg, #0284c7 0%, #4338ca 100%)',
+                      border: 'none',
+                    }
+                  : {}),
               }}
             >
-              {userInitial}
-            </div>
-            <div className="overflow-hidden" style={{ lineHeight: 1.35 }}>
-              <div className="fw-bold text-dark text-truncate" style={{ fontSize: '0.96rem' }}>
-                {userName}
-              </div>
-              <div className="text-muted text-truncate" style={{ fontSize: '0.84rem' }}>
-                {isAuthenticated ? userRole : 'Inicia sesión con Google'}
-              </div>
-            </div>
+              {isAuthenticated ? (
+                <>
+                  <LogOut size={13} className="flex-shrink-0" />
+                  <span className="d-none d-sm-inline">Salir</span>
+                </>
+              ) : (
+                <>
+                  <LogIn size={13} className="flex-shrink-0" />
+                  <span className="d-none d-sm-inline">
+                    {cargandoAuth ? 'Entrando...' : 'Iniciar sesión'}
+                  </span>
+                </>
+              )}
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={handleAuthAction}
-            className={`btn w-100 rounded-3 fw-semibold d-flex align-items-center justify-content-center gap-2 ${
-              isAuthenticated ? 'btn-outline-danger' : 'btn-primary text-white shadow-sm'
-            }`}
-            style={{
-              padding: '10px 14px',
-              fontSize: '0.92rem',
-              ...(!isAuthenticated ? { backgroundColor: '#4f46e5', borderColor: '#4f46e5' } : {}),
-            }}
-          >
-            {isAuthenticated ? (
-              <>
-                <LogOut size={17} />
-                <span>Cerrar Sesión</span>
-              </>
-            ) : (
-              <>
-                <LogIn size={17} />
-                <span>Iniciar sesión con Google</span>
-              </>
-            )}
-          </button>
         </div>
-      </aside>
+      </header>
+
+      {/* Espaciador de 64px para que la barra fija no tape el inicio del contenido */}
+      <div style={{ height: '64px' }} aria-hidden="true" />
     </>
   );
 }

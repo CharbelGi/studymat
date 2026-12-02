@@ -1,4 +1,5 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   CloudSun,
@@ -8,13 +9,26 @@ import {
   Calendar,
   Sparkles,
   MessageSquare,
+  Compass,
+  CheckCircle2,
+  CloudRain,
+  ImagePlus,
+  Send,
+  CheckSquare,
 } from 'lucide-react';
 import { auth } from '../config/firebase';
 import { useListaRecursos } from '../hooks/useRecursos';
 import TarjetaRecurso from '../components/TarjetaRecurso';
+import SelectorLugarClima from '../components/SelectorLugarClima';
 import { Cargando, ErrorCarga, Vacio } from '../components/Estados';
 import { crearReporteClima, listarReportesClima } from '../services/reportesClimaService';
 import { sincronizarFotosYComentariosConFirebase } from '../services/fotosComentariosIndexedDB';
+import {
+  obtenerLugarGuardado,
+  guardarLugarSeleccionado,
+  obtenerMensajeComparacion,
+  obtenerPronosticoLugar,
+} from '../services/climaLugarService';
 
 const FONT_VISTA = {
   fontFamily:
@@ -24,10 +38,15 @@ const FONT_VISTA = {
   MozOsxFontSmoothing: 'grayscale',
 };
 
-export default function ListaRecursos() {
+export default function ListaRecursos({ onAviso }) {
   const { cargando, datos, origen, error, reintentar } = useListaRecursos();
 
-  const [estadoClima, setEstadoClima] = useState('mal'); // 'bien' | 'mal'
+  const [lugarSeleccionado, setLugarSeleccionado] = useState(obtenerLugarGuardado);
+  const [lugarBusqueda, setLugarBusqueda] = useState('');
+  const [datosLugar, setDatosLugar] = useState(null);
+  const [cargandoLugar, setCargandoLugar] = useState(false);
+
+  const [estadoClima, setEstadoClima] = useState('mal');
   const [comentario, setComentario] = useState('');
   const [archivoFoto, setArchivoFoto] = useState(null);
   const [enviando, setEnviando] = useState(false);
@@ -37,6 +56,82 @@ export default function ListaRecursos() {
   const [sinInternetActual, setSinInternetActual] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
+
+  const formularioReporteRef = useRef(null);
+  const textareaComentarioRef = useRef(null);
+
+  const previewSeleccionFoto = useMemo(() => {
+    if (!archivoFoto) return null;
+    try {
+      return URL.createObjectURL(archivoFoto);
+    } catch {
+      return null;
+    }
+  }, [archivoFoto]);
+
+  useEffect(() => {
+    return () => {
+      if (previewSeleccionFoto) {
+        URL.revokeObjectURL(previewSeleccionFoto);
+      }
+    };
+  }, [previewSeleccionFoto]);
+
+  const notificar = useCallback(
+    (avisoObj) => {
+      if (typeof onAviso === 'function') {
+        onAviso(avisoObj);
+      } else {
+        setMensajeEstado({
+          tipo:
+            avisoObj.tipo === 'exito'
+              ? 'success'
+              : avisoObj.tipo === 'error'
+              ? 'danger'
+              : avisoObj.tipo || 'info',
+          texto: avisoObj.texto,
+        });
+      }
+    },
+    [onAviso]
+  );
+
+  const cargarLugar = useCallback(
+    async (nombreLugar) => {
+      setCargandoLugar(true);
+      try {
+        const res = await obtenerPronosticoLugar(nombreLugar);
+        setLugarSeleccionado(res.nombreResuelto);
+        setDatosLugar(res.tarjetas);
+        guardarLugarSeleccionado(res.nombreResuelto);
+      } catch (err) {
+        notificar({
+          tipo: 'warning',
+          titulo: 'Lugar no encontrado',
+          texto: err?.message || 'Mostrando pronóstico disponible por defecto.',
+        });
+        setDatosLugar(null);
+      } finally {
+        setCargandoLugar(false);
+      }
+    },
+    [notificar]
+  );
+
+  useEffect(() => {
+    cargarLugar(lugarSeleccionado);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSeleccionRapida = (nombre) => {
+    setLugarBusqueda('');
+    cargarLugar(nombre);
+  };
+
+  const handleBuscarLugar = (e) => {
+    e.preventDefault();
+    if (!lugarBusqueda.trim()) return;
+    cargarLugar(lugarBusqueda.trim());
+  };
 
   const cargarReportes = useCallback(async () => {
     const lista = await listarReportesClima();
@@ -94,9 +189,10 @@ export default function ListaRecursos() {
       const totalSubidos = res?.sincronizados ?? res?.subidos ?? 0;
 
       if (totalSubidos > 0 && activo) {
-        setMensajeEstado({
-          tipo: 'success',
-          texto: `Sincronizado con Firestore: se enviaron ${totalSubidos} registro(s) desde IndexedDB.`,
+        notificar({
+          tipo: 'exito',
+          titulo: 'Reportes sincronizados',
+          texto: `Se enviaron ${totalSubidos} registro(s) desde IndexedDB a Firestore.`,
         });
       }
 
@@ -115,17 +211,20 @@ export default function ListaRecursos() {
       activo = false;
       window.removeEventListener('online', intentarSincronizar);
     };
-  }, [cargarReportes, usuarioActual]);
+  }, [cargarReportes, usuarioActual, notificar]);
 
-  const tieneDatos = Array.isArray(datos) && datos.length > 0;
+  const listaActiva =
+    Array.isArray(datosLugar) && datosLugar.length > 0 ? datosLugar : datos;
+  const tieneDatos = Array.isArray(listaActiva) && listaActiva.length > 0;
 
-  if (cargando && !tieneDatos) return <Cargando />;
+  if ((cargando || cargandoLugar) && !tieneDatos) return <Cargando />;
   if (!tieneDatos && error) return <ErrorCarga mensaje={error.message} onReintentar={reintentar} />;
   if (!tieneDatos) return <Vacio />;
 
   const hoyISO = new Date().toLocaleDateString('en-CA');
-  const climaHoy = datos.find((item) => JSON.stringify(item).includes(hoyISO)) || datos[0];
-  const otrosDias = datos.filter((item) => item.id !== climaHoy.id);
+  const climaHoy =
+    listaActiva.find((item) => JSON.stringify(item).includes(hoyISO)) || listaActiva[0];
+  const otrosDias = listaActiva.filter((item) => item.id !== climaHoy.id);
 
   const handleRecargarPagina = () => {
     if (typeof window !== 'undefined') {
@@ -136,7 +235,11 @@ export default function ListaRecursos() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!comentario.trim() && !archivoFoto) {
-      setMensajeEstado({ tipo: 'warning', texto: 'Escribe un comentario o adjunta una foto.' });
+      notificar({
+        tipo: 'warning',
+        titulo: 'Falta detalle',
+        texto: 'Escribe un comentario o adjunta una foto del clima.',
+      });
       return;
     }
 
@@ -144,19 +247,21 @@ export default function ListaRecursos() {
     const tieneUsuario = Boolean(auth.currentUser || usuarioActual);
     setEnviando(true);
 
-    setMensajeEstado(
-      sinConexionAlEnviar
-        ? {
-            tipo: 'info',
-            texto: 'Sin internet: guardando en base local (IndexedDB)...',
-          }
-        : null
-    );
+    if (sinConexionAlEnviar && !onAviso) {
+      setMensajeEstado({
+        tipo: 'info',
+        texto: 'Sin internet: guardando en base local (IndexedDB)...',
+      });
+    }
+
+    const comentarioConLugar = comentario.trim()
+      ? `[${lugarSeleccionado}] ${comentario.trim()}`
+      : `[${lugarSeleccionado}] Reporte del clima`;
 
     try {
       const resultado = await crearReporteClima({
         estadoClima,
-        comentario,
+        comentario: comentarioConLugar,
         archivoFoto,
         usuario: auth.currentUser || usuarioActual,
       });
@@ -166,32 +271,37 @@ export default function ListaRecursos() {
       e.target.reset();
 
       if (resultado?.sincronizado) {
-        setMensajeEstado({
-          tipo: 'success',
-          texto: 'Guardado en IndexedDB (caché local) y enviado a Firestore.',
+        notificar({
+          tipo: 'exito',
+          titulo: '¡Reporte enviado!',
+          texto: `Guardado para ${lugarSeleccionado} y enviado a Firestore.`,
         });
       } else if (!tieneUsuario && sinConexionAlEnviar) {
-        setMensajeEstado({
+        notificar({
           tipo: 'warning',
-          texto: 'Guardado en local sin internet. Cuando quieras subirlo debes entrar con Google.',
+          titulo: 'Guardado sin conexión',
+          texto: 'Guardado en local sin internet. Cuando quieras subirlo entra con Google.',
         });
       } else if (!tieneUsuario) {
-        setMensajeEstado({
+        notificar({
           tipo: 'warning',
-          texto: 'El comentario para que se envie requiere acceder con Google. Se guardó en local por ahora.',
+          titulo: 'Guardado en local',
+          texto: 'Para enviarlo a la nube requiere acceder con Google. Quedó guardado en tu equipo.',
         });
       } else {
-        setMensajeEstado({
+        notificar({
           tipo: 'info',
-          texto: 'Sin conexión: guardado en IndexedDB. Se enviará a Firestore cuando vuelva el internet.',
+          titulo: 'Respaldado offline',
+          texto: 'Sin conexión: guardado en IndexedDB. Se enviará al volver el internet.',
         });
       }
 
       await cargarReportes();
     } catch (err) {
-      setMensajeEstado({
-        tipo: 'danger',
-        texto: 'Error al guardar/enviar: ' + err.message,
+      notificar({
+        tipo: 'error',
+        titulo: 'No se pudo guardar',
+        texto: err.message || 'Ocurrió un error al guardar o enviar el reporte.',
       });
     } finally {
       setEnviando(false);
@@ -202,51 +312,148 @@ export default function ListaRecursos() {
 
   return (
     <div className="d-flex flex-column gap-4" style={FONT_VISTA}>
-      {/* Banner superior degradado índigo */}
-      <div
-        className="card border-0 shadow-sm rounded-4 text-white overflow-hidden"
-        style={{
-          background: 'linear-gradient(120deg, #4f46e5 0%, #6366f1 55%, #4338ca 100%)',
-        }}
-      >
+      <style>{`
+        .sm-banner-suave {
+          background:
+            radial-gradient(circle at 88% 20%, rgba(125, 211, 252, 0.42), transparent 48%),
+            linear-gradient(110deg, #eef2ff 0%, #e0f2fe 58%, #dbeafe 100%);
+          border: 1px solid #dbeafe;
+        }
+        .sm-opcion-clima {
+          height: 38px;
+          transition: all 0.15s ease;
+          border: 1px solid #e2e8f0;
+          background-color: #ffffff;
+          color: #475569;
+        }
+        .sm-opcion-clima:hover {
+          background-color: #f8fafc;
+          border-color: #cbd5e1;
+          color: #0f172a;
+        }
+        .sm-opcion-clima.bien-activa {
+          background-color: #ecfdf5;
+          border-color: #34d399;
+          color: #047857;
+          box-shadow: 0 2px 8px -4px rgba(16, 185, 129, 0.45);
+        }
+        .sm-opcion-clima.mal-activa {
+          background-color: #fff1f2;
+          border-color: #fb7185;
+          color: #be123c;
+          box-shadow: 0 2px 8px -4px rgba(244, 63, 94, 0.4);
+        }
+        .sm-campo-reporte {
+          background-color: #f8fafc !important;
+          border: 1px solid #e2e8f0 !important;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+        }
+        .sm-campo-reporte:focus {
+          background-color: #ffffff !important;
+          border-color: #6366f1 !important;
+          box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14) !important;
+        }
+        .sm-carrusel-cel {
+          display: flex;
+          flex-wrap: nowrap;
+          gap: 12px;
+          overflow-x: auto;
+          padding-bottom: 8px;
+          scroll-snap-type: x mandatory;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: none;
+        }
+        .sm-carrusel-cel::-webkit-scrollbar {
+          display: none;
+        }
+        .sm-carrusel-cel-item {
+          flex: 0 0 82%;
+          max-width: 310px;
+          scroll-snap-align: start;
+        }
+        .sm-foto-comentario {
+          width: 88px;
+          height: 68px;
+          object-fit: cover;
+        }
+        @media (min-width: 576px) {
+          .sm-foto-comentario {
+            width: 116px;
+            height: 82px;
+          }
+        }
+      `}</style>
+
+      {/* Banner superior limpio */}
+      <div className="sm-banner-suave card border-0 shadow-sm rounded-4 overflow-hidden">
         <div className="card-body p-4 p-md-5">
-          <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+          <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
             <span
-              className="badge rounded-pill px-3 py-2 d-inline-flex align-items-center gap-1 fw-semibold"
-              style={{ backgroundColor: 'rgba(255,255,255,0.2)', color: '#fff', fontSize: '0.8rem' }}
+              className="badge rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-2 fw-semibold"
+              style={{
+                backgroundColor: 'rgba(255, 255, 255, 0.88)',
+                color: '#1d4ed8',
+                border: '1px solid #bfdbfe',
+                fontSize: '0.78rem',
+              }}
             >
-              <Sparkles size={14} />
-              <span>Open-Meteo · PWA</span>
+              <Sparkles size={14} className="flex-shrink-0" />
+              <span>Open-Meteo · {lugarSeleccionado}</span>
             </span>
 
             {origen && (
               <span
-                className="badge rounded-pill px-3 py-2 d-inline-flex align-items-center gap-1 fw-semibold"
-                style={{ backgroundColor: 'rgba(255,255,255,0.16)', color: '#fff', fontSize: '0.8rem' }}
+                className="badge rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-2 fw-semibold"
+                style={{
+                  backgroundColor: origen === 'cache' ? '#fef3c7' : 'rgba(255, 255, 255, 0.82)',
+                  color: origen === 'cache' ? '#92400e' : '#0369a1',
+                  border: `1px solid ${origen === 'cache' ? '#fde68a' : '#bae6fd'}`,
+                  fontSize: '0.78rem',
+                }}
               >
-                {origen === 'cache' ? <Database size={13} /> : <Globe size={13} />}
+                {origen === 'cache' ? (
+                  <Database size={13} className="flex-shrink-0" />
+                ) : (
+                  <Globe size={13} className="flex-shrink-0" />
+                )}
                 <span>{origen === 'cache' ? 'Caché local' : 'En vivo'}</span>
               </span>
             )}
           </div>
 
-          <h1 className="fw-bold mb-1" style={{ fontSize: '1.65rem', lineHeight: 1.25 }}>
+          <h1
+            className="fw-bold mb-1"
+            style={{ fontSize: '1.65rem', lineHeight: 1.22, color: '#0f172a' }}
+          >
             Clima y Reportes Comunitarios
           </h1>
-          <p className="mb-0" style={{ color: 'rgba(255,255,255,0.88)', fontSize: '0.94rem' }}>
-            Revisa el pronóstico actual, consulta los próximos días y comparte reportes con foto.
+          <p
+            className="mb-0"
+            style={{ color: '#475569', fontSize: '0.94rem', maxWidth: '680px' }}
+          >
+            Revisa el pronóstico actual y reporta si coincide o no con el clima que está pasando en este lugar.
           </p>
         </div>
       </div>
+
+      {/* Selector de lugar separado */}
+      <SelectorLugarClima
+        lugarSeleccionado={lugarSeleccionado}
+        lugarBusqueda={lugarBusqueda}
+        cargandoLugar={cargandoLugar}
+        onCambiarBusqueda={setLugarBusqueda}
+        onSeleccionRapida={handleSeleccionRapida}
+        onBuscarLugar={handleBuscarLugar}
+      />
 
       {/* Aviso cuando se muestran datos guardados */}
       {origen === 'cache' && (
         <div
           className="card border-0 shadow-sm rounded-4"
-          style={{ backgroundColor: '#fef3c7' }}
+          style={{ backgroundColor: '#fef3c7', borderLeft: '4px solid #d97706' }}
         >
           <div className="card-body px-4 py-3 d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-3">
-            <div className="d-flex align-items-center gap-2" style={{ color: '#92400e', fontSize: '0.9rem' }}>
+            <div className="d-flex align-items-center gap-2.5" style={{ color: '#92400e', fontSize: '0.9rem' }}>
               <Database size={17} className="flex-shrink-0" />
               <span>
                 <strong>Datos guardados:</strong> los últimos que se consultaron.
@@ -256,10 +463,10 @@ export default function ListaRecursos() {
             <button
               type="button"
               onClick={handleRecargarPagina}
-              className="btn btn-sm rounded-3 px-3 py-1.5 fw-semibold d-inline-flex align-items-center gap-1"
+              className="btn btn-sm rounded-3 px-3 py-1.5 fw-semibold d-inline-flex align-items-center gap-2 flex-shrink-0"
               style={{ backgroundColor: '#92400e', color: '#fff', fontSize: '0.84rem' }}
             >
-              <RefreshCw size={14} />
+              <RefreshCw size={14} className="flex-shrink-0" />
               <span>Recargar página</span>
             </button>
           </div>
@@ -268,60 +475,97 @@ export default function ListaRecursos() {
 
       {/* Clima de hoy + formulario de reporte */}
       <div className="row g-4 align-items-stretch">
-        {/* Cuadro principal de Clima de Hoy */}
         <div className="col-12 col-lg-4 d-flex flex-column">
           <div className="card border-0 shadow-sm rounded-4 p-4 h-100 bg-white d-flex flex-column justify-content-between">
-            <div className="d-flex justify-content-between align-items-center pb-3 mb-3 border-bottom">
-              <div className="d-flex align-items-center gap-2">
-                <div
-                  className="rounded-3 d-flex align-items-center justify-content-center"
-                  style={{ width: '32px', height: '32px', backgroundColor: '#e0e7ff', color: '#4338ca' }}
-                >
-                  <CloudSun size={17} />
+            <div>
+              <div className="d-flex justify-content-between align-items-center pb-3 mb-3 border-bottom">
+                <div className="d-flex align-items-center gap-2.5">
+                  <div
+                    className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
+                    style={{ width: '34px', height: '34px', backgroundColor: '#e0e7ff', color: '#4338ca' }}
+                  >
+                    <CloudSun size={18} className="flex-shrink-0" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="fw-bold text-dark d-block" style={{ fontSize: '0.96rem', lineHeight: 1.2 }}>
+                      Clima de Hoy
+                    </span>
+                    <span className="text-muted text-truncate d-block" style={{ fontSize: '0.76rem' }}>
+                      {lugarSeleccionado}
+                    </span>
+                  </div>
                 </div>
-                <span className="fw-bold text-dark" style={{ fontSize: '0.95rem' }}>
-                  Clima de Hoy
+                <span
+                  className="badge rounded-pill px-3 py-1.5 fw-semibold flex-shrink-0"
+                  style={{ backgroundColor: '#e0e7ff', color: '#4338ca', fontSize: '0.76rem' }}
+                >
+                  Actual
                 </span>
               </div>
-              <span
-                className="badge rounded-pill px-3 py-1 fw-semibold"
-                style={{ backgroundColor: '#e0e7ff', color: '#4338ca', fontSize: '0.78rem' }}
-              >
-                Actual
-              </span>
+
+              <TarjetaRecurso recurso={climaHoy} />
             </div>
 
-            <div className="my-auto py-1">
-              <TarjetaRecurso recurso={climaHoy} />
+            <div
+              className="mt-3 pt-3 d-flex flex-column gap-2"
+              style={{ borderTop: '1px solid #f1f5f9' }}
+            >
+              <p className="text-muted mb-1" style={{ fontSize: '0.8rem' }}>
+                Pronóstico de {lugarSeleccionado}; compáralo con el clima real antes de organizar tus entregas.
+              </p>
+              <Link
+                to="/"
+                className="btn btn-outline-primary btn-sm rounded-3 py-2 fw-semibold d-inline-flex align-items-center justify-content-center gap-2 text-decoration-none"
+                style={{ fontSize: '0.82rem' }}
+              >
+                <CheckSquare size={15} className="flex-shrink-0" />
+                <span>Volver a mis actividades</span>
+              </Link>
             </div>
           </div>
         </div>
 
-        {/* Formulario de reporte */}
-        <div className="col-12 col-lg-8">
+        <div ref={formularioReporteRef} className="col-12 col-lg-8">
           <div className="card border-0 shadow-sm rounded-4 p-4 h-100 bg-white">
-            <div className="mb-3">
-              <h5 className="fw-bold mb-1 text-dark" style={{ fontSize: '1.1rem' }}>
-                Reportar estado del clima
-              </h5>
-              <p className="text-muted mb-0" style={{ fontSize: '0.88rem' }}>
-                Selecciona cómo está el clima, agrega un comentario o una foto.
-              </p>
+            <div className="d-flex align-items-start justify-content-between gap-2 mb-3">
+              <div>
+                <h5 className="fw-bold mb-1 text-dark" style={{ fontSize: '1.12rem' }}>
+                  Reportar si coincide con el clima real
+                </h5>
+                <p className="text-muted mb-0" style={{ fontSize: '0.88rem' }}>
+                  Indica si el pronóstico de <strong>{lugarSeleccionado}</strong> coincide con lo que está pasando ahí en este momento.
+                </p>
+              </div>
             </div>
 
-            {/* Solo se muestra cuando SÍ hay internet y NO hay sesión de Google */}
+            <div
+              className="p-3 rounded-3 mb-3 d-flex align-items-start gap-3"
+              style={{
+                backgroundColor: estadoClima === 'bien' ? '#eef2ff' : '#fff1f2',
+                border: estadoClima === 'bien' ? '1px solid #c7d2fe' : '1px solid #fecdd3',
+                color: estadoClima === 'bien' ? '#3730a3' : '#9f1239',
+                fontSize: '0.84rem',
+              }}
+            >
+              <Compass size={17} className="flex-shrink-0 mt-0.5" />
+              <div>
+                <strong>Comparación con el pronóstico:</strong>{' '}
+                {obtenerMensajeComparacion(estadoClima, lugarSeleccionado)}
+              </div>
+            </div>
+
             {!haySesionGoogle && !sinInternetActual && (
               <div
-                className="alert alert-warning py-2.5 px-3 rounded-3"
-                style={{ fontSize: '0.88rem' }}
+                className="alert alert-warning border-0 py-2.5 px-3 rounded-3 mb-3"
+                style={{ fontSize: '0.86rem', backgroundColor: '#fef3c7', color: '#92400e' }}
               >
-                El comentario para que se envie requiere acceder con Google. Abre el menú lateral para iniciar sesión.
+                El comentario para que se envíe requiere acceder con Google. Abre el menú lateral para iniciar sesión.
               </div>
             )}
 
             {mensajeEstado && (
               <div
-                className={`alert alert-${mensajeEstado.tipo} py-2.5 px-3 rounded-3`}
+                className={`alert alert-${mensajeEstado.tipo} py-2.5 px-3 rounded-3 mb-3`}
                 style={{ fontSize: '0.88rem' }}
               >
                 {mensajeEstado.texto}
@@ -330,59 +574,79 @@ export default function ListaRecursos() {
 
             <form onSubmit={handleSubmit} className="row g-3">
               <div className="col-12 col-md-5">
-                <label className="form-label fw-semibold text-secondary" style={{ fontSize: '0.86rem' }}>
-                  Estado del clima
+                <label className="form-label fw-semibold text-dark mb-2" style={{ fontSize: '0.85rem' }}>
+                  ¿Coincide con el clima en {lugarSeleccionado}?
                 </label>
-                <div className="d-flex gap-2">
+                <div className="d-flex flex-wrap align-items-center gap-2">
                   <button
                     type="button"
-                    className={`btn flex-fill rounded-3 fw-semibold py-2 ${
-                      estadoClima === 'bien'
-                        ? 'btn-success shadow-sm'
-                        : 'btn-outline-success'
+                    className={`sm-opcion-clima rounded-3 px-3 fw-semibold d-inline-flex align-items-center gap-2 text-nowrap ${
+                      estadoClima === 'bien' ? 'bien-activa' : ''
                     }`}
-                    style={{ fontSize: '0.9rem' }}
+                    style={{ fontSize: '0.84rem' }}
                     onClick={() => setEstadoClima('bien')}
                   >
-                    ☀️ Clima bien
+                    <CheckCircle2 size={15} className="flex-shrink-0" />
+                    <span>Sí coincide</span>
                   </button>
                   <button
                     type="button"
-                    className={`btn flex-fill rounded-3 fw-semibold py-2 ${
-                      estadoClima === 'mal'
-                        ? 'btn-danger shadow-sm'
-                        : 'btn-outline-danger'
+                    className={`sm-opcion-clima rounded-3 px-3 fw-semibold d-inline-flex align-items-center gap-2 text-nowrap ${
+                      estadoClima === 'mal' ? 'mal-activa' : ''
                     }`}
-                    style={{ fontSize: '0.9rem' }}
+                    style={{ fontSize: '0.84rem' }}
                     onClick={() => setEstadoClima('mal')}
                   >
-                    🌧️ Clima mal
+                    <CloudRain size={15} className="flex-shrink-0" />
+                    <span>No coincide</span>
                   </button>
                 </div>
               </div>
 
               <div className="col-12 col-md-7">
-                <label className="form-label fw-semibold text-secondary" style={{ fontSize: '0.86rem' }}>
-                  Foto del lugar (opcional)
+                <label
+                  htmlFor="foto-reporte-clima"
+                  className="form-label fw-semibold text-dark mb-2 d-inline-flex align-items-center gap-2"
+                  style={{ fontSize: '0.85rem' }}
+                >
+                  <ImagePlus size={15} className="flex-shrink-0 text-primary" />
+                  <span>Foto del lugar (opcional)</span>
                 </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="form-control rounded-3 bg-light border-0 py-2"
-                  style={{ fontSize: '0.88rem' }}
-                  onChange={(e) => setArchivoFoto(e.target.files?.[0] || null)}
-                />
+                <div className="d-flex align-items-center gap-2.5">
+                  <input
+                    id="foto-reporte-clima"
+                    type="file"
+                    accept="image/*"
+                    className="form-control sm-campo-reporte rounded-3"
+                    style={{ height: '38px', fontSize: '0.84rem', paddingTop: '6px' }}
+                    onChange={(e) => setArchivoFoto(e.target.files?.[0] || null)}
+                  />
+                  {previewSeleccionFoto && (
+                    <img
+                      src={previewSeleccionFoto}
+                      alt="Vista previa"
+                      className="rounded-3 border flex-shrink-0"
+                      style={{ width: '38px', height: '38px', objectFit: 'cover' }}
+                    />
+                  )}
+                </div>
               </div>
 
               <div className="col-12">
-                <label className="form-label fw-semibold text-secondary" style={{ fontSize: '0.86rem' }}>
+                <label
+                  htmlFor="comentario-reporte-clima"
+                  className="form-label fw-semibold text-dark mb-1.5"
+                  style={{ fontSize: '0.85rem' }}
+                >
                   Comentario
                 </label>
                 <textarea
+                  id="comentario-reporte-clima"
+                  ref={textareaComentarioRef}
                   rows="2"
-                  className="form-control rounded-3 bg-light border-0"
+                  className="form-control sm-campo-reporte rounded-3"
                   style={{ fontSize: '0.92rem' }}
-                  placeholder="Escribe tu comentario sobre el clima..."
+                  placeholder={`Ej. Marca soleado al lado en ${lugarSeleccionado}, pero está lloviendo o nublado...`}
                   value={comentario}
                   onChange={(e) => setComentario(e.target.value)}
                 />
@@ -403,7 +667,10 @@ export default function ListaRecursos() {
                       </span>
                     </>
                   ) : (
-                    <span>Guardar y enviar</span>
+                    <>
+                      <Send size={15} className="flex-shrink-0" />
+                      <span>Guardar y enviar</span>
+                    </>
                   )}
                 </button>
               </div>
@@ -416,29 +683,51 @@ export default function ListaRecursos() {
       {otrosDias.length > 0 && (
         <div className="card border-0 shadow-sm rounded-4 p-4 bg-white">
           <div className="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-            <div className="d-flex align-items-center gap-2">
+            <div className="d-flex align-items-center gap-2.5">
               <div
-                className="rounded-3 d-flex align-items-center justify-content-center"
-                style={{ width: '32px', height: '32px', backgroundColor: '#e0e7ff', color: '#4338ca' }}
+                className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
+                style={{ width: '34px', height: '34px', backgroundColor: '#e0e7ff', color: '#4338ca' }}
               >
-                <Calendar size={16} />
+                <Calendar size={17} className="flex-shrink-0" />
               </div>
               <h6 className="fw-bold mb-0 text-dark" style={{ fontSize: '1rem' }}>
-                Pronóstico de los demás días
+                Pronóstico de los demás días · {lugarSeleccionado}
               </h6>
             </div>
             <span
-              className="badge rounded-pill px-3 py-1 fw-semibold"
+              className="badge rounded-pill px-3 py-1.5 fw-semibold"
               style={{ backgroundColor: '#e0e7ff', color: '#4338ca', fontSize: '0.8rem' }}
             >
               {otrosDias.length} {otrosDias.length === 1 ? 'día' : 'días'}
             </span>
           </div>
 
-          <div className="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-6 g-3">
+          {/* Solo en celular: carrusel deslizable */}
+          <div
+            className="sm-carrusel-cel d-md-none"
+            role="region"
+            aria-label="Pronóstico de los demás días en celular"
+          >
+            {otrosDias.map((recurso) => (
+              <div key={recurso.id} className="sm-carrusel-cel-item">
+                <div
+                  className="h-100 rounded-4 p-3"
+                  style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}
+                >
+                  <TarjetaRecurso recurso={recurso} />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* En web / escritorio: cuadrícula normal */}
+          <div className="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-6 g-3 d-none d-md-flex">
             {otrosDias.map((recurso) => (
               <div className="col" key={recurso.id}>
-                <div className="h-100 rounded-4 p-3 bg-light">
+                <div
+                  className="h-100 rounded-4 p-3"
+                  style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}
+                >
                   <TarjetaRecurso recurso={recurso} />
                 </div>
               </div>
@@ -450,12 +739,12 @@ export default function ListaRecursos() {
       {/* Historial */}
       <div className="card border-0 shadow-sm rounded-4 p-4 bg-white">
         <div className="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-          <div className="d-flex align-items-center gap-2">
+          <div className="d-flex align-items-center gap-2.5">
             <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
-              style={{ width: '32px', height: '32px', backgroundColor: '#e0e7ff', color: '#4338ca' }}
+              className="rounded-3 d-flex align-items-center justify-content-center flex-shrink-0"
+              style={{ width: '34px', height: '34px', backgroundColor: '#e0e7ff', color: '#4338ca' }}
             >
-              <MessageSquare size={16} />
+              <MessageSquare size={17} className="flex-shrink-0" />
             </div>
             <h6 className="fw-bold mb-0 text-dark" style={{ fontSize: '1rem' }}>
               Comentarios y fotos fercho2322
@@ -463,7 +752,7 @@ export default function ListaRecursos() {
           </div>
 
           <span
-            className="badge rounded-pill px-3 py-1 fw-semibold"
+            className="badge rounded-pill px-3 py-1.5 fw-semibold"
             style={{ backgroundColor: '#e0e7ff', color: '#4338ca', fontSize: '0.8rem' }}
           >
             {reportes.length}
@@ -471,7 +760,10 @@ export default function ListaRecursos() {
         </div>
 
         {reportes.length === 0 ? (
-          <div className="text-center py-4 text-muted rounded-4 bg-light" style={{ fontSize: '0.9rem' }}>
+          <div
+            className="text-center py-4 text-muted rounded-4"
+            style={{ fontSize: '0.9rem', backgroundColor: '#f8fafc', border: '1px dashed #cbd5e1' }}
+          >
             Aún no hay registros guardados.
           </div>
         ) : (
@@ -487,42 +779,49 @@ export default function ListaRecursos() {
               return (
                 <div
                   key={rep.keyUnica || rep.id || idx}
-                  className="rounded-4 p-3 d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-3"
+                  className="rounded-4 p-3 p-sm-3.5 d-flex justify-content-between align-items-start align-items-sm-center gap-3"
                   style={{
                     backgroundColor: estaSincronizado ? '#f8fafc' : '#fffbeb',
                     border: estaSincronizado ? '1px solid #e2e8f0' : '1px solid #fde68a',
                   }}
                 >
-                  <div className="flex-grow-1">
+                  <div className="flex-grow-1 min-w-0">
                     <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
                       <span
-                        className={`badge rounded-pill px-3 py-1 ${
+                        className={`badge rounded-pill px-3 py-1.5 d-inline-flex align-items-center gap-1.5 ${
                           rep.estadoClima === 'bien' ? 'bg-success' : 'bg-danger'
                         }`}
                         style={{ fontSize: '0.78rem' }}
                       >
-                        {rep.estadoClima === 'bien' ? '☀️ Clima bien' : '🌧️ Clima mal'}
+                        {rep.estadoClima === 'bien' ? (
+                          <CheckCircle2 size={13} className="flex-shrink-0" />
+                        ) : (
+                          <CloudRain size={13} className="flex-shrink-0" />
+                        )}
+                        <span>
+                          {rep.estadoClima === 'bien' ? 'Sí coincide' : 'No coincide'}
+                        </span>
                       </span>
 
-                      <span className="text-muted fw-medium" style={{ fontSize: '0.84rem' }}>
+                      <span className="text-muted fw-medium text-truncate" style={{ fontSize: '0.84rem' }}>
                         {rep.usuarioEmail || 'Invitado'}
                       </span>
                     </div>
 
-                    <p className="mb-2 text-dark" style={{ fontSize: '0.95rem' }}>
+                    <p className="mb-2 text-dark" style={{ fontSize: '0.94rem', wordBreak: 'break-word' }}>
                       {rep.comentario || 'Sin comentario'}
                     </p>
 
                     <div className="d-flex align-items-center justify-content-between">
                       {!estaSincronizado ? (
                         esInvitadoSinSesion ? (
-                          <span className="fw-semibold text-danger" style={{ fontSize: '0.85rem' }}>
-                            El comentario para que se envie requiere acceder con Google.
+                          <span className="fw-semibold text-danger" style={{ fontSize: '0.84rem' }}>
+                            El comentario para que se envíe requiere acceder con Google.
                           </span>
                         ) : (
                           <span
                             className="d-inline-flex align-items-center gap-2 fw-semibold text-warning-emphasis"
-                            style={{ fontSize: '0.85rem' }}
+                            style={{ fontSize: '0.84rem' }}
                           >
                             <span
                               className="spinner-border spinner-border-sm text-warning"
@@ -537,20 +836,20 @@ export default function ListaRecursos() {
                         )
                       ) : estaLeido ? (
                         <span
-                          className="d-inline-flex align-items-center gap-1 fw-bold"
-                          style={{ color: '#16a34a', fontSize: '0.86rem' }}
+                          className="d-inline-flex align-items-center gap-1.5 fw-bold"
+                          style={{ color: '#16a34a', fontSize: '0.85rem' }}
                           title="Confirmado"
                         >
-                          <span style={{ fontSize: '1.05rem', letterSpacing: '-1px' }}>✓✓</span>
+                          <span style={{ fontSize: '1.02rem', letterSpacing: '-1px' }}>✓✓</span>
                           <span>Confirmado</span>
                         </span>
                       ) : (
                         <span
-                          className="d-inline-flex align-items-center gap-1 fw-bold"
-                          style={{ color: '#d97706', fontSize: '0.86rem' }}
+                          className="d-inline-flex align-items-center gap-1.5 fw-bold"
+                          style={{ color: '#d97706', fontSize: '0.85rem' }}
                           title="Enviado a Firestore"
                         >
-                          <span style={{ fontSize: '1.05rem', letterSpacing: '-1px' }}>✓✓</span>
+                          <span style={{ fontSize: '1.02rem', letterSpacing: '-1px' }}>✓✓</span>
                           <span>Enviado</span>
                         </span>
                       )}
@@ -562,13 +861,12 @@ export default function ListaRecursos() {
                       href={srcImg}
                       target="_blank"
                       rel="noreferrer"
-                      className="d-block shrink-0"
+                      className="d-block flex-shrink-0"
                     >
                       <img
                         src={srcImg}
                         alt="Foto del clima"
-                        style={{ width: '110px', height: '78px', objectFit: 'cover' }}
-                        className="rounded-3 border"
+                        className="sm-foto-comentario rounded-3 border"
                       />
                     </a>
                   )}
