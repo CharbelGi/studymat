@@ -8,6 +8,7 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react';
+import { auth } from '../config/firebase';
 import {
   LUGARES_CLASE_RAPIDOS,
   aFechaISO,
@@ -16,6 +17,7 @@ import {
   obtenerUbicacionActual,
   obtenerPronosticoPorFecha,
 } from '../services/climaZonaService';
+import { guardarActividad } from '../services/actividadesService';
 
 const LOCAL_ACTIVIDADES_KEY = 'studymate_actividades_local';
 
@@ -38,13 +40,24 @@ function guardarActividadLocal(nuevaActividad) {
     const raw = localStorage.getItem(LOCAL_ACTIVIDADES_KEY);
     const actuales = raw ? JSON.parse(raw) : [];
     const lista = Array.isArray(actuales) ? actuales : [];
+    const clave =
+      nuevaActividad.keyUnica ||
+      nuevaActividad.firestoreId ||
+      nuevaActividad.id ||
+      `local-${Date.now()}`;
+
     const registro = {
       ...nuevaActividad,
-      id: nuevaActividad.id || `local-${Date.now()}`,
-      creadaEn: new Date().toISOString(),
+      id: nuevaActividad.id || clave,
+      keyUnica: clave,
+      creadaEn: nuevaActividad.creadaEn || new Date().toISOString(),
     };
-    lista.unshift(registro);
-    localStorage.setItem(LOCAL_ACTIVIDADES_KEY, JSON.stringify(lista));
+
+    const sinDuplicado = lista.filter(
+      (item) => (item.keyUnica || item.firestoreId || item.id) !== clave
+    );
+    sinDuplicado.unshift(registro);
+    localStorage.setItem(LOCAL_ACTIVIDADES_KEY, JSON.stringify(sinDuplicado));
     return registro;
   } catch {
     return {
@@ -190,10 +203,58 @@ export function NuevaActividadForm({ usuarioActual, onAviso, onGuardado }) {
 
     const tituloFinal = esExamen ? `Examen de ${materiaLimpia}` : nombreLimpio;
     const diasAntesNum = Number(diasAviso) || 0;
+    const usuarioActivo = usuarioActual || auth.currentUser || null;
 
     setGuardando(true);
     try {
-      const nuevaActividad = {
+      const payloadExtra = {
+        categoria,
+        nombre: esExamen ? tituloFinal : nombreLimpio,
+        diasAviso: diasAntesNum,
+        fechaAviso: calcularFechaAviso(fechaEntrega, diasAntesNum),
+        prioridad: 'media',
+        zonaEstudio: lugarSeleccionado || null,
+        pronosticoZona: pronostico || null,
+      };
+
+      const resultado = await guardarActividad({
+        tipo: categoria,
+        titulo: tituloFinal,
+        materia: materiaLimpia || 'General',
+        fechaEntrega: fechaEntrega || null,
+        modalidad: lugarSeleccionado?.nombre || 'Presencial',
+        urgente: categoria === 'examen' || diasAntesNum <= 1,
+        usuarioActual: usuarioActivo,
+        ...payloadExtra,
+      });
+
+      const registroGuardado = guardarActividadLocal({
+        ...payloadExtra,
+        ...(resultado?.actividad || {}),
+        tipo: categoria,
+        titulo: tituloFinal,
+        materia: materiaLimpia || 'General',
+        fechaEntrega: fechaEntrega || null,
+        usuarioUid: usuarioActivo?.uid || null,
+        usuarioEmail: usuarioActivo?.email || 'Invitado',
+      });
+
+      setNombre('');
+      setMateria('');
+      setDiasAviso(1);
+
+      const detalleAviso =
+        diasAntesNum > 0
+          ? `Te avisará ${diasAntesNum} ${diasAntesNum === 1 ? 'día' : 'días'} antes.`
+          : 'Aviso el mismo día.';
+
+      onAviso?.({
+        tipo: resultado?.aviso?.tipo || 'success',
+        texto: `${resultado?.aviso?.texto || 'Actividad guardada.'} · ${detalleAviso}`,
+      });
+      onGuardado?.(registroGuardado);
+    } catch {
+      const respaldo = guardarActividadLocal({
         tipo: categoria,
         categoria,
         titulo: tituloFinal,
@@ -206,30 +267,15 @@ export function NuevaActividadForm({ usuarioActual, onAviso, onGuardado }) {
         zonaEstudio: lugarSeleccionado || null,
         pronosticoZona: pronostico || null,
         completada: false,
-        uid: usuarioActual?.uid || null,
-      };
-
-      const creada = guardarActividadLocal(nuevaActividad);
+        sincronizado: false,
+        usuarioUid: usuarioActivo?.uid || null,
+        usuarioEmail: usuarioActivo?.email || 'Invitado',
+      });
       setNombre('');
       setMateria('');
       setDiasAviso(1);
-      onAviso?.({
-        tipo: 'success',
-        texto: `${
-          categoria === 'examen'
-            ? 'Examen guardado'
-            : categoria === 'practica'
-              ? 'Práctica guardada'
-              : 'Tarea guardada'
-        }${
-          diasAntesNum > 0
-            ? ` · Te avisará ${diasAntesNum} ${diasAntesNum === 1 ? 'día' : 'días'} antes.`
-            : ' · Aviso el mismo día.'
-        }`,
-      });
-      onGuardado?.(creada);
-    } catch {
-      onAviso?.({ tipo: 'danger', texto: 'No se pudo guardar el registro.' });
+      onAviso?.({ tipo: 'warning', texto: 'Guardado en local. Se sincronizará cuando haya conexión.' });
+      onGuardado?.(respaldo);
     } finally {
       setGuardando(false);
     }
