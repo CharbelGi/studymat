@@ -1,20 +1,36 @@
 import { useState, useEffect } from 'react';
-import { Menu, Plus, Wifi, WifiOff, LogOut, X, Home, Calendar, BookOpen, CheckSquare } from 'lucide-react';
-import InstallButton from './InstallButton'; // 👈 Como están en la misma carpeta shell, se importa con ./
+import { Link } from 'react-router-dom';
+import {
+  GraduationCap,
+  LogOut,
+  LogIn,
+  Download,
+  Wifi,
+  WifiOff,
+  Sun,
+} from 'lucide-react';
 
-export const Header = ({ 
-  onOpenModal, 
-  onLogout, 
-  userName = "Fernando", 
-  userRole = "Estudiante" 
-}) => {
-  const [time, setTime] = useState(new Date());
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+const FONT_BASE = {
+  fontFamily:
+    "'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+  WebkitFontSmoothing: 'antialiased',
+  MozOsxFontSmoothing: 'grayscale',
+};
+
+export function Header({
+  onLoginGoogle,
+  onLogout,
+  isAuthenticated = false,
+  username = 'Invitado',
+  userRole = 'Estudiante',
+  cargandoAuth = false,
+}) {
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
   useEffect(() => {
-    const timer = setInterval(() => setTime(new Date()), 1000);
-    
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
@@ -22,169 +38,234 @@ export const Header = ({
     window.addEventListener('offline', handleOffline);
 
     return () => {
-      clearInterval(timer);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
 
-  const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
 
-  const formatDate = (date) => {
-    const options = { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
-    const formatted = date.toLocaleDateString('es-ES', options);
-    return formatted.charAt(0).toUpperCase() + formatted.slice(1).replace('.', '');
+    const handleAppInstalled = () => {
+      setDeferredPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!deferredPrompt) {
+      alert(
+        'Para instalar la app: abre el menú de tu navegador (⋮) y selecciona "Instalar aplicación" o "Agregar a pantalla de inicio".'
+      );
+      return;
+    }
+
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setDeferredPrompt(null);
+    }
   };
 
-  const formatTime = (date) => date.toLocaleTimeString('es-ES', { hour12: false });
+  const userInitial = username ? username.charAt(0).toUpperCase() : 'I';
 
-  const limpiarNombre = (nombreOEmail) => {
-    if (!nombreOEmail) return 'Usuario';
-    let base = nombreOEmail.includes('@') ? nombreOEmail.split('@')[0] : nombreOEmail;
-    base = base.replace(/[0-9]/g, '');
-    return base.charAt(0).toUpperCase() + base.slice(1);
+  const handleAuthAction = async () => {
+    if (isAuthenticated) {
+      if (onLogout) await onLogout();
+    } else if (onLoginGoogle) {
+      await onLoginGoogle();
+    }
   };
-
-  const nombreCorto = limpiarNombre(userName);
 
   return (
     <>
-      <header className="bg-white px-3 px-md-4 py-2 py-md-3 border-bottom shadow-sm">
-        <div className="container-fluid d-flex align-items-center justify-content-between flex-wrap gap-2">
-          
-          <div className="d-flex align-items-center gap-2 gap-md-3">
-            <button 
-              onClick={toggleSidebar}
-              className="btn btn-light p-2 border-0 text-secondary rounded-3"
-              title="Abrir menú"
-              aria-label="Abrir menú"
+      <style>{`
+        .sm-weather-header {
+          background:
+            radial-gradient(circle at 82% 0%, rgba(125, 211, 252, 0.24), transparent 45%),
+            linear-gradient(180deg, #ffffff 0%, #f4f8ff 100%);
+          border-bottom: 1px solid #dbeafe;
+          box-shadow: 0 6px 22px -12px rgba(2, 132, 199, 0.22);
+        }
+        .sm-sky-strip {
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 3px;
+          background: linear-gradient(90deg, #0284c7 0%, #38bdf8 48%, #4f46e5 100%);
+        }
+        .sm-install-pill {
+          height: 34px;
+          background-color: #eff6ff;
+          color: #1d4ed8;
+          border: 1px solid #bfdbfe;
+          transition: all 0.15s ease;
+        }
+        .sm-install-pill:hover {
+          background-color: #dbeafe;
+          border-color: #93c5fd;
+          color: #1e40af;
+        }
+      `}</style>
+
+      <header
+        className="sm-weather-header fixed-top w-100 d-flex align-items-center justify-content-between gap-2 px-2 px-sm-3 px-md-4"
+        style={{ height: '64px', zIndex: 1030, ...FONT_BASE }}
+      >
+        <div className="sm-sky-strip" />
+
+        <div className="d-flex align-items-center gap-2 gap-sm-3 flex-shrink-0">
+          <Link
+            to="/"
+            className="d-flex align-items-center text-decoration-none"
+            style={{ columnGap: '10px' }}
+          >
+            <div
+              className="rounded-3 d-flex align-items-center justify-content-center shadow-sm flex-shrink-0"
+              style={{
+                width: '34px',
+                height: '34px',
+                background: 'linear-gradient(135deg, #2563eb 0%, #4338ca 100%)',
+                color: '#ffffff',
+              }}
             >
-              <Menu size={20} />
-            </button>
-            
-            <div className="d-none d-sm-flex flex-column">
-              <small className="text-muted fw-medium lh-1" style={{ fontSize: '0.75rem' }}>
-                {formatDate(time)}
-              </small>
-              <span className="fw-bold text-dark lh-1 mt-1" style={{ fontSize: '0.85rem' }}>
-                {formatTime(time)}
+              <GraduationCap size={18} />
+            </div>
+
+            <div style={{ lineHeight: 1.18 }}>
+              <span
+                className="fw-bold d-block text-nowrap"
+                style={{ fontSize: '1.05rem', letterSpacing: '-0.02em', color: '#0f172a' }}
+              >
+                StudyMate
+              </span>
+              <span
+                className="d-none d-md-inline-flex align-items-center gap-1 fw-semibold text-nowrap"
+                style={{ fontSize: '0.68rem', color: '#0284c7' }}
+              >
+                Tareas y Estudio
               </span>
             </div>
+          </Link>
+        </div>
+
+        <div className="d-flex align-items-center gap-1.5 gap-sm-2 flex-shrink-0">
+          <div
+            className="d-inline-flex align-items-center justify-content-center gap-1 px-2 px-sm-2.5 rounded-pill fw-semibold flex-shrink-0 text-nowrap"
+            style={{
+              height: '32px',
+              fontSize: '0.75rem',
+              lineHeight: 1.2,
+              backgroundColor: isOnline ? '#dcfce7' : '#fee2e2',
+              color: isOnline ? '#15803d' : '#b91c1c',
+              border: `1px solid ${isOnline ? '#86efac' : '#fca5a5'}`,
+            }}
+            title={isOnline ? 'Conectado a internet' : 'Sin conexión a internet'}
+          >
+            {isOnline ? (
+              <Wifi size={13} className="flex-shrink-0" />
+            ) : (
+              <WifiOff size={13} className="flex-shrink-0" />
+            )}
+            <span>{isOnline ? 'En línea' : 'Sin conexión'}</span>
           </div>
 
-          <div className="d-flex align-items-center gap-2 ms-auto">
-            
-            {/* 🚀 Botón de Instalación PWA integrado al lado de la red */}
-            <InstallButton />
+          <button
+            type="button"
+            onClick={handleInstallClick}
+            className="sm-install-pill btn btn-sm rounded-3 px-2 px-sm-3 d-inline-flex align-items-center justify-content-center gap-1.5 fw-semibold flex-shrink-0 text-nowrap"
+            style={{ fontSize: '0.78rem' }}
+            title="Instalar aplicación"
+          >
+            <Download size={14} className="flex-shrink-0" />
+            <span className="d-none d-md-inline">Instalar</span>
+          </button>
 
-            <span 
-              className={`badge d-flex align-items-center gap-1 px-3 py-2 rounded-pill fw-semibold shadow-sm ${
-                isOnline ? 'bg-success text-white' : 'bg-danger text-white'
-              }`}
-              style={{ fontSize: '0.75rem', transition: 'background-color 0.3s ease' }}
+          <div
+            className="d-flex align-items-center gap-1.5 gap-sm-2 ps-1.5 ps-sm-2 flex-shrink-0"
+            style={{ height: '34px', borderLeft: '1px solid #dbeafe' }}
+          >
+            <div
+              className="rounded-3 d-flex align-items-center justify-content-center fw-bold flex-shrink-0"
+              style={{
+                width: '32px',
+                height: '32px',
+                background: 'linear-gradient(135deg, #e0f2fe 0%, #e0e7ff 100%)',
+                color: '#0369a1',
+                border: '1px solid #bae6fd',
+                fontSize: '0.82rem',
+              }}
             >
-              {isOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
-              <span>{isOnline ? 'En línea' : 'Sin conexión'}</span>
-            </span>
+              {userInitial}
+            </div>
 
-            <button 
-              onClick={onOpenModal}
-              className="btn btn-primary d-flex align-items-center gap-1 px-3 py-1.5 py-md-2 rounded-3 fw-semibold shadow-sm"
-              style={{ backgroundColor: '#4f46e5', borderColor: '#4f46e5', fontSize: '0.85rem' }}
-            >
-              <Plus size={16} />
-              <span className="d-none d-xs-inline">Nuevo Registro</span>
-            </button>
-
-            <div className="vr mx-0 d-none d-md-block" style={{ height: '24px', opacity: 0.15 }}></div>
-
-            <div className="d-flex align-items-center gap-2">
-              <div 
-                className="rounded-3 d-flex align-items-center justify-content-center fw-bold flex-shrink-0"
-                style={{ width: '34px', height: '34px', backgroundColor: '#e0e7ff', color: '#4338ca', fontSize: '0.9rem' }}
+            <div className="d-none d-lg-block" style={{ lineHeight: 1.2, maxWidth: '140px' }}>
+              <div
+                className="fw-semibold text-truncate"
+                style={{ fontSize: '0.82rem', color: '#0f172a' }}
+                title={username}
               >
-                {nombreCorto.charAt(0).toUpperCase()}
+                {username}
               </div>
-              
-              <div className="d-none d-md-flex flex-column text-start">
-                <span className="fw-bold text-dark lh-1 text-truncate" style={{ fontSize: '0.85rem', maxWidth: '120px' }}>
-                  {nombreCorto}
+              <div
+                className="d-flex align-items-center gap-1 text-truncate"
+                style={{ fontSize: '0.7rem', color: '#64748b' }}
+              >
+                <Sun size={10} className="flex-shrink-0" style={{ color: '#f59e0b' }} />
+                <span className="text-truncate">
+                  {isAuthenticated ? userRole : 'Invitado'}
                 </span>
-                <small className="text-muted" style={{ fontSize: '0.7rem' }}>{userRole}</small>
               </div>
             </div>
 
+            <button
+              type="button"
+              disabled={cargandoAuth}
+              onClick={handleAuthAction}
+              className={`btn btn-sm rounded-3 px-2 px-sm-2.5 py-1.5 fw-semibold d-inline-flex align-items-center gap-1 text-nowrap ${
+                isAuthenticated ? 'btn-outline-danger' : 'btn-primary text-white'
+              }`}
+              style={{
+                fontSize: '0.76rem',
+                ...(!isAuthenticated
+                  ? {
+                      background: 'linear-gradient(135deg, #0284c7 0%, #4338ca 100%)',
+                      border: 'none',
+                    }
+                  : {}),
+              }}
+            >
+              {isAuthenticated ? (
+                <>
+                  <LogOut size={13} className="flex-shrink-0" />
+                  <span className="d-none d-sm-inline">Salir</span>
+                </>
+              ) : (
+                <>
+                  <LogIn size={13} className="flex-shrink-0" />
+                  <span className="d-none d-sm-inline">
+                    {cargandoAuth ? 'Entrando...' : 'Iniciar sesión'}
+                  </span>
+                </>
+              )}
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Menú Lateral Offcanvas */}
-      {isSidebarOpen && (
-        <>
-          <div 
-            className="position-fixed top-0 start-0 w-100 h-100 bg-dark opacity-50 z-3"
-            onClick={toggleSidebar}
-          ></div>
-
-          <div 
-            className="position-fixed top-0 start-0 h-100 bg-white shadow-lg z-3 d-flex flex-column p-4"
-            style={{ width: '280px', transition: 'all 0.3s ease' }}
-          >
-            <div className="d-flex align-items-center justify-content-between mb-4 border-bottom pb-3">
-              <div className="d-flex align-items-center gap-2">
-                <div className="text-white rounded-3 p-1.5 d-flex align-items-center justify-content-center" style={{ backgroundColor: '#4f46e5' }}>
-                  <BookOpen size={20} />
-                </div>
-                <h5 className="fw-bold mb-0 text-dark">StudyMate</h5>
-              </div>
-              <button onClick={toggleSidebar} className="btn btn-light btn-sm rounded-circle p-1">
-                <X size={18} />
-              </button>
-            </div>
-
-            <nav className="d-flex flex-column gap-2 flex-grow-1">
-              <a href="#" onClick={toggleSidebar} className="btn btn-light d-flex align-items-center gap-3 text-start fw-semibold py-2 px-3 rounded-3 text-primary bg-light border-0">
-                <Home size={18} />
-                <span>Panel Principal</span>
-              </a>
-              <a href="#" onClick={toggleSidebar} className="btn btn-light d-flex align-items-center gap-3 text-start fw-semibold py-2 px-3 rounded-3 text-secondary border-0">
-                <CheckSquare size={18} />
-                <span>Mis Tareas</span>
-              </a>
-              <a href="#" onClick={toggleSidebar} className="btn btn-light d-flex align-items-center gap-3 text-start fw-semibold py-2 px-3 rounded-3 text-secondary border-0">
-                <Calendar size={18} />
-                <span>Exámenes</span>
-              </a>
-            </nav>
-
-            <div className="border-top pt-3 mt-auto">
-              <div className="d-flex align-items-center gap-2 mb-3">
-                <div 
-                  className="rounded-3 d-flex align-items-center justify-content-center fw-bold"
-                  style={{ width: '38px', height: '38px', backgroundColor: '#e0e7ff', color: '#4338ca' }}
-                >
-                  {nombreCorto.charAt(0).toUpperCase()}
-                </div>
-                <div className="d-flex flex-column">
-                  <span className="fw-bold text-dark small">{nombreCorto}</span>
-                  <span className="text-muted" style={{ fontSize: '0.75rem' }}>{userName}</span>
-                </div>
-              </div>
-
-              {onLogout && (
-                <button 
-                  onClick={() => { toggleSidebar(); onLogout(); }} 
-                  className="btn btn-outline-danger w-100 d-flex align-items-center justify-content-center gap-2 btn-sm rounded-3 py-2 fw-semibold"
-                >
-                  <LogOut size={16} />
-                  <span>Cerrar Sesión</span>
-                </button>
-              )}
-            </div>
-
-          </div>
-        </>
-      )}
+      {/* Espaciador de 64px para que la barra fija no tape el inicio del contenido */}
+      <div style={{ height: '64px' }} aria-hidden="true" />
     </>
   );
-};
+}
