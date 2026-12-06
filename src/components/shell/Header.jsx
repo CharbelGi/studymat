@@ -21,7 +21,7 @@ export function Header({
   onLoginGoogle,
   onLogout,
   isAuthenticated = false,
-  userName = 'Invitado',
+  username = 'Invitado',
   userRole = 'Estudiante',
   cargandoAuth = false,
 }) {
