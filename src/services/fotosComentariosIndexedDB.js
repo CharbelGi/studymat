@@ -1,6 +1,9 @@
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config/firebase';
 import { dbLocal } from '../db/local';
+import { subirACloudinary } from '../modules/imagenes/imagenesRepository.js';
+import { comprimirImagen } from '../modules/imagenes/comprimirImagen.js';
+import { imagenesActivas } from '../config/cloudinary.js';
 
 const STORE_REPORTES = 'reportes';
 const COLECCION_FIRESTORE = 'reportes_clima';
@@ -25,7 +28,11 @@ export async function guardarReporteEnIndexedDB({
   usuarioEmail = 'Invitado',
   usuarioUid = null,
 }) {
-  const previewLocalUrl = await archivoADataUrl(archivoFoto);
+const fotoComprimida = archivoFoto
+  ? await comprimirImagen(archivoFoto)
+  : null;
+
+const previewLocalUrl = await archivoADataUrl(fotoComprimida);
   const database = await dbLocal;
 
   const registro = {
@@ -39,6 +46,7 @@ export async function guardarReporteEnIndexedDB({
     usuarioUid,
     sincronizado: false,
     firestoreId: null,
+    fotoUrl: null,
     creadoEn: new Date().toISOString(),
   };
 
@@ -69,44 +77,108 @@ export async function marcarReporteSincronizado(idLocal, firestoreId) {
   return actualizado;
 }
 
+let sincronizandoReportes = false;
+
 export async function sincronizarFotosYComentariosConFirebase() {
   const usuario = auth.currentUser;
-  if (!usuario) return { sincronizados: 0, motivo: 'sin_sesion' };
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+
+  if (!usuario) {
+    return { sincronizados: 0, motivo: 'sin_sesion' };
+  }
+
+  if (!navigator.onLine) {
     return { sincronizados: 0, motivo: 'sin_conexion' };
   }
 
-  const locales = await obtenerReportesLocales();
-  const pendientes = locales.filter((item) => !item.sincronizado);
-  let sincronizados = 0;
-
-  for (const item of pendientes) {
-    try {
-      let firestoreId = item.firestoreId || null;
-
-      if (!firestoreId) {
-        const docRef = await addDoc(collection(db, COLECCION_FIRESTORE), {
-          estadoClima: item.estadoClima === 'bien' ? 'bien' : 'mal',
-          comentario: item.comentario || '',
-          tieneFotoLocal: Boolean(item.tieneFotoLocal),
-          nombreFotoLocal: item.nombreFotoLocal || null,
-          autorUid: usuario.uid,
-          autorEmail: usuario.email || null,
-          autorNombre: usuario.displayName || usuario.email || 'Usuario',
-          idLocal: item.id,
-          keyUnica: item.keyUnica,
-          creadoEnLocal: item.creadoEn,
-          creadoEnFirestore: serverTimestamp(),
-        });
-        firestoreId = docRef.id;
-      }
-
-      await marcarReporteSincronizado(item.id, firestoreId);
-      sincronizados += 1;
-    } catch (error) {
-      console.error('Error al sincronizar reporte con Firestore:', error);
-    }
+  if (sincronizandoReportes) {
+    return { sincronizados: 0, motivo: 'en_proceso' };
   }
 
-  return { sincronizados, motivo: 'ok' };
+  sincronizandoReportes = true;
+  let sincronizados = 0;
+
+  try {
+    const database = await dbLocal;
+    const locales = await obtenerReportesLocales();
+    const pendientes = locales.filter(
+      (item) => !item.sincronizado
+    );
+
+    for (const item of pendientes) {
+      try {
+        let firestoreId = item.firestoreId || null;
+        let fotoUrl = item.fotoUrl || null;
+
+        // Subir fotografía a Cloudinary
+        if (item.previewLocalUrl && !fotoUrl) {
+          if (!imagenesActivas) {
+            throw new Error('Cloudinary está desactivado');
+          }
+
+          const respuesta = await fetch(item.previewLocalUrl);
+          const blob = await respuesta.blob();
+
+          fotoUrl = await subirACloudinary(blob);
+
+          // Guardar la URL localmente
+          await database.put(STORE_REPORTES, {
+            ...item,
+            fotoUrl,
+          });
+
+          console.log('Foto subida a Cloudinary:', fotoUrl);
+        }
+
+        // Guardar reporte en Firestore
+        if (!firestoreId) {
+          const docRef = await addDoc(
+            collection(db, COLECCION_FIRESTORE),
+            {
+              estadoClima:
+                item.estadoClima === 'bien' ? 'bien' : 'mal',
+
+              comentario: item.comentario || '',
+              tieneFotoLocal: Boolean(item.tieneFotoLocal),
+              nombreFotoLocal: item.nombreFotoLocal || null,
+
+              fotoUrl: fotoUrl,
+
+              autorUid: usuario.uid,
+              autorEmail: usuario.email || null,
+              autorNombre:
+                usuario.displayName ||
+                usuario.email ||
+                'Usuario',
+
+              idLocal: item.id,
+              keyUnica: item.keyUnica,
+              creadoEnLocal: item.creadoEn,
+              creadoEnFirestore: serverTimestamp(),
+              creadoEn: serverTimestamp(),
+            }
+          );
+
+          firestoreId = docRef.id;
+        }
+
+        await marcarReporteSincronizado(
+          item.id,
+          firestoreId
+        );
+
+        sincronizados += 1;
+
+      } catch (error) {
+        console.error(
+          'Error al sincronizar reporte:',
+          error
+        );
+      }
+    }
+
+    return { sincronizados, motivo: 'ok' };
+
+  } finally {
+    sincronizandoReportes = false;
+  }
 }
