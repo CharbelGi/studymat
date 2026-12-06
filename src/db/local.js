@@ -11,7 +11,9 @@ export const dbLocal = openDB('clima-pwa-db', 3, {
         keyPath: 'id',
         autoIncrement: true,
       });
-      store.createIndex('sincronizado', 'sincronizado', { unique: false });
+      store.createIndex('sincronizado', 'sincronizado', {
+        unique: false
+      });
     }
 
     if (!db.objectStoreNames.contains('ciudades')) {

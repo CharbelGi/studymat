@@ -92,10 +92,16 @@ export async function marcarReporteSincronizado(
   return actualizado;
 }
 
+let sincronizandoReportes = false;
+
 export async function sincronizarFotosYComentariosConFirebase() {
   const usuario = auth.currentUser;
-  if (!usuario) return { sincronizados: 0, motivo: 'sin_sesion' };
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+
+  if (!usuario) {
+    return { sincronizados: 0, motivo: 'sin_sesion' };
+  }
+
+  if (!navigator.onLine) {
     return { sincronizados: 0, motivo: 'sin_conexion' };
   }
 
@@ -142,7 +148,10 @@ export async function sincronizarFotosYComentariosConFirebase() {
     } catch (error) {
       console.error('Error al sincronizar reporte o imagen:', error);
     }
-  }
 
-  return { sincronizados, motivo: 'ok' };
+    return { sincronizados, motivo: 'ok' };
+
+  } finally {
+    sincronizandoReportes = false;
+  }
 }
