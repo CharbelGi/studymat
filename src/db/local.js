@@ -20,11 +20,12 @@ export const dbLocal = openDB('clima-pwa-db', 3, {
       db.createObjectStore('ciudades', { keyPath: 'id' });
     }
 
-    // Nuevo almacén para fotografías pendientes
     if (!db.objectStoreNames.contains('imagenesPendientes')) {
-      db.createObjectStore('imagenesPendientes', {
-        keyPath: 'id'
+      const imgStore = db.createObjectStore('imagenesPendientes', {
+        keyPath: 'id',
+        autoIncrement: true,
       });
+      imgStore.createIndex('reporteLocalId', 'reporteLocalId', { unique: false });
     }
   },
 });

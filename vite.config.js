@@ -31,7 +31,6 @@ export default defineConfig({
             purpose: 'maskable',
           },
         ],
-        // 👇 Esto elimina los avisos de screenshots que te faltan
         screenshots: [
           {
             src: 'pwa-512x512.png',
@@ -52,13 +51,14 @@ export default defineConfig({
         // 1. Precache: los archivos que genera el build (carpeta dist)
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
         // 2. Navegación sin red: cualquier ruta responde con index.html
-        navigateFallback: 'index.html',
+        navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/_/, /\/[^/?]+\.[^/]+$/],
-        // 3. En tiempo de ejecución: imágenes de otros dominios
+        // 3. En tiempo de ejecución: cachear imágenes de Cloudinary en `imagenes-externas`
         runtimeCaching: [
           {
-            urlPattern: ({ request, sameOrigin }) =>
-              request.destination === 'image' && !sameOrigin,
+            urlPattern: ({ request, url }) =>
+              request.destination === 'image' &&
+              url.hostname === 'res.cloudinary.com',
             handler: 'CacheFirst',
             options: {
               cacheName: 'imagenes-externas',
