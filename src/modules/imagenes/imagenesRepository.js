@@ -12,7 +12,8 @@ export async function guardarImagenPendiente(comentarioId, archivo) {
   sincronizarImagenes()
 }
  
-async function subirACloudinary(blob) {
+export async function subirACloudinary(blob) {
+  
   const datos = new FormData()
   datos.append('file', blob)
   datos.append('upload_preset', UPLOAD_PRESET)
