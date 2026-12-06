@@ -1,6 +1,6 @@
 import { openDB } from 'idb';
 
-export const dbLocal = openDB('clima-pwa-db', 2, {
+export const dbLocal = openDB('clima-pwa-db', 3, {
   upgrade(db) {
     if (!db.objectStoreNames.contains('climas')) {
       db.createObjectStore('climas', { keyPath: 'id' });
@@ -16,6 +16,14 @@ export const dbLocal = openDB('clima-pwa-db', 2, {
 
     if (!db.objectStoreNames.contains('ciudades')) {
       db.createObjectStore('ciudades', { keyPath: 'id' });
+    }
+
+    if (!db.objectStoreNames.contains('imagenesPendientes')) {
+      const imgStore = db.createObjectStore('imagenesPendientes', {
+        keyPath: 'id',
+        autoIncrement: true,
+      });
+      imgStore.createIndex('reporteLocalId', 'reporteLocalId', { unique: false });
     }
   },
 });
