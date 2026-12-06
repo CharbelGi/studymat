@@ -77,7 +77,7 @@ export function Header({
     }
   };
 
-  const userInitial = userName ? userName.charAt(0).toUpperCase() : 'I';
+  const userInitial = username ? username.charAt(0).toUpperCase() : 'I';
 
   const handleAuthAction = async () => {
     if (isAuthenticated) {
@@ -214,9 +214,9 @@ export function Header({
               <div
                 className="fw-semibold text-truncate"
                 style={{ fontSize: '0.82rem', color: '#0f172a' }}
-                title={userName}
+                title={username}
               >
-                {userName}
+                {username}
               </div>
               <div
                 className="d-flex align-items-center gap-1 text-truncate"
